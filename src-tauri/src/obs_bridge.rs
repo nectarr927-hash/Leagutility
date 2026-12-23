@@ -175,10 +175,33 @@ impl ObsBridge {
             .unwrap_or_else(|| PathBuf::from("."))
     }
 
-    /// Writes an isolated portable OBS configuration inside the engine directory
-    /// configured specifically for silent headless League Game Capture + Audio + Replay Buffer.
-    fn write_portable_obs_profile(
-        config_root: &Path,
+    fn portable_root_for_exe(exe_path: &Path) -> Option<PathBuf> {
+        let engine_dir = Self::obs_engine_dir()?;
+        if !exe_path.starts_with(&engine_dir) {
+            return None;
+        }
+        // obs64.exe lives at <root>/bin/64bit/obs64.exe; ../../ resolves to <root>
+        exe_path
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf)
+            .or(Some(engine_dir))
+    }
+
+    fn resolve_obs_config_root(exe_path: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+        if let Some(portable_root) = Self::portable_root_for_exe(exe_path) {
+            let obs_cfg = portable_root.join("config").join("obs-studio");
+            return Some((obs_cfg, Some(portable_root)));
+        }
+        dirs::config_dir().map(|d| (d.join("obs-studio"), None))
+    }
+
+    /// Writes Leagutility's OBS profile, League Game Capture scene collection, and WebSocket config.
+    /// In isolated portable mode (`preserve_existing == false`), owns global.ini & cleans `.sentinel`.
+    /// When targeting a user's system OBS install (`preserve_existing == true`), avoids clobbering existing profiles.
+    fn write_obs_config(
+        obs_cfg: &Path,
         output_dir: &Path,
         width: u32,
         height: u32,
@@ -187,11 +210,11 @@ impl ObsBridge {
         capture_mic: bool,
         replay_sec: u32,
         port: u16,
+        preserve_existing: bool,
     ) {
         let _ = std::fs::create_dir_all(output_dir);
         let _ = std::fs::create_dir_all(output_dir.join("Clips"));
 
-        let obs_cfg = config_root.join("config").join("obs-studio");
         let profile_dir = obs_cfg.join("basic").join("profiles").join("Leagutility");
         let scenes_dir = obs_cfg.join("basic").join("scenes");
         let ws_dir = obs_cfg.join("plugin_config").join("obs-websocket");
@@ -200,23 +223,33 @@ impl ObsBridge {
         let _ = std::fs::create_dir_all(&scenes_dir);
         let _ = std::fs::create_dir_all(&ws_dir);
 
-        let global_ini = concat!(
-            "[General]\n",
-            "ConfirmOnExit=false\n",
-            "EnableAutoRemux=false\n",
-            "PreDistribute=false\n",
-            "FirstRun=false\n",
-            "\n",
-            "[BasicWindow]\n",
-            "SysTrayEnabled=true\n",
-            "SysTrayWhenStarted=true\n",
-            "MinimizeToTray=true\n",
-            "WarnBeforeStartingStream=false\n",
-            "WarnBeforeStoppingStream=false\n",
-            "WarnBeforeStoppingRecord=false\n",
-            "ReplayBufferWhileStreaming=false\n"
-        );
-        let _ = std::fs::write(obs_cfg.join("global.ini"), global_ini);
+        if !preserve_existing {
+            let sentinel = obs_cfg.join(".sentinel");
+            if sentinel.exists() {
+                let _ = std::fs::remove_dir_all(sentinel);
+            }
+        }
+
+        let global_ini_path = obs_cfg.join("global.ini");
+        if !preserve_existing || !global_ini_path.exists() {
+            let global_ini = concat!(
+                "[General]\n",
+                "ConfirmOnExit=false\n",
+                "EnableAutoRemux=false\n",
+                "PreDistribute=false\n",
+                "FirstRun=false\n",
+                "\n",
+                "[BasicWindow]\n",
+                "SysTrayEnabled=true\n",
+                "SysTrayWhenStarted=true\n",
+                "MinimizeToTray=true\n",
+                "WarnBeforeStartingStream=false\n",
+                "WarnBeforeStoppingStream=false\n",
+                "WarnBeforeStoppingRecord=false\n",
+                "ReplayBufferWhileStreaming=false\n"
+            );
+            let _ = std::fs::write(&global_ini_path, global_ini);
+        }
 
         let rec_encoder = match encoder {
             "nvenc" => "nvenc",
@@ -236,17 +269,31 @@ impl ObsBridge {
         );
         let _ = std::fs::write(profile_dir.join("basic.ini"), basic_ini);
 
-        let ws_cfg = json!({
-            "server_enabled": true,
-            "server_port": port,
-            "auth_required": false,
-            "alerts_enabled": false,
-            "first_load": false
-        });
-        let _ = std::fs::write(
-            ws_dir.join("config.json"),
-            serde_json::to_string_pretty(&ws_cfg).unwrap_or_default(),
-        );
+        let ws_cfg_path = ws_dir.join("config.json");
+        if !preserve_existing || !ws_cfg_path.exists() {
+            let ws_cfg = json!({
+                "server_enabled": true,
+                "server_port": port,
+                "auth_required": false,
+                "alerts_enabled": false,
+                "first_load": false
+            });
+            let _ = std::fs::write(
+                &ws_cfg_path,
+                serde_json::to_string_pretty(&ws_cfg).unwrap_or_default(),
+            );
+        } else if let Ok(raw) = std::fs::read_to_string(&ws_cfg_path) {
+            if let Ok(mut existing) = serde_json::from_str::<Value>(&raw) {
+                if let Some(obj) = existing.as_object_mut() {
+                    obj.insert("server_enabled".to_string(), Value::Bool(true));
+                    obj.insert("server_port".to_string(), Value::Number(port.into()));
+                    obj.insert("first_load".to_string(), Value::Bool(false));
+                    if let Ok(updated) = serde_json::to_string_pretty(&existing) {
+                        let _ = std::fs::write(&ws_cfg_path, updated);
+                    }
+                }
+            }
+        }
 
         let mut sources = vec![
             json!({
@@ -345,26 +392,50 @@ impl ObsBridge {
                 cmd.arg("--no-mic");
             }
         } else {
-            // Isolated portable headless OBS engine launch (zero UI intrusion, Replay Buffer active)
-            if let Some(engine_dir) = Self::obs_engine_dir() {
-                Self::write_portable_obs_profile(
-                    &engine_dir,
-                    &out_dir,
-                    width,
-                    height,
-                    fps,
-                    &encoder,
-                    capture_mic,
-                    replay_sec,
-                    self.port,
-                );
-                // Ensure obs64.exe uses the Leagutility config directory via portable_mode
-                let _ = std::fs::write(engine_dir.join("portable_mode"), b"");
-            }
+            // Configure OBS without passing --portable on Program Files system installs
+            let is_portable = match Self::resolve_obs_config_root(&path) {
+                Some((obs_cfg, Some(portable_root))) => {
+                    Self::write_obs_config(
+                        &obs_cfg,
+                        &out_dir,
+                        width,
+                        height,
+                        fps,
+                        &encoder,
+                        capture_mic,
+                        replay_sec,
+                        self.port,
+                        false,
+                    );
+                    let _ = std::fs::write(portable_root.join("portable_mode"), b"");
+                    true
+                }
+                Some((obs_cfg, None)) => {
+                    Self::write_obs_config(
+                        &obs_cfg,
+                        &out_dir,
+                        width,
+                        height,
+                        fps,
+                        &encoder,
+                        capture_mic,
+                        replay_sec,
+                        self.port,
+                        true,
+                    );
+                    false
+                }
+                None => false,
+            };
+
             if let Some(bin_dir) = path.parent() {
                 cmd.current_dir(bin_dir);
             }
-            cmd.arg("--portable")
+            if is_portable {
+                cmd.arg("--portable");
+            }
+            cmd.arg("--multi")
+                .arg("--disable-shutdown-check")
                 .arg("--minimize-to-tray")
                 .arg("--disable-updater")
                 .arg("--profile")
@@ -410,7 +481,12 @@ impl ObsBridge {
     }
 
     async fn do_bootstrap_engine(&self, http: &Client) -> Result<(), String> {
-        if Self::find_engine_executable().is_some() {
+        let has_isolated = Self::obs_engine_dir().is_some_and(|ed| {
+            ["bin/64bit/obs64.exe", "obs-studio/bin/64bit/obs64.exe", "leagutility-obs-sidecar.exe"]
+                .iter()
+                .any(|rel| ed.join(rel).is_file())
+        });
+        if has_isolated {
             return Ok(());
         }
 
@@ -490,11 +566,18 @@ impl ObsBridge {
         .map_err(|_| "Archive write task panicked.".to_string())?
         .map_err(|e| format!("Failed writing engine archive: {e}"))?;
 
-        let tar_status = Command::new("tar")
+        let mut tar_cmd = Command::new("tar");
+        tar_cmd
             .arg("-xf")
             .arg(&zip_path)
             .arg("-C")
-            .arg(&engine_dir)
+            .arg(&engine_dir);
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            tar_cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let tar_status = tar_cmd
             .status()
             .await
             .map_err(|_| "Windows tar extractor could not run.".to_string())?;
@@ -517,17 +600,23 @@ impl ObsBridge {
                 guard.replay_buffer_sec,
             )
         };
-        Self::write_portable_obs_profile(
-            &engine_dir,
-            &out_dir,
-            width,
-            height,
-            fps,
-            &encoder,
-            capture_mic,
-            replay_sec,
-            self.port,
-        );
+        if let Some((exe_path, _)) = Self::find_engine_executable() {
+            if let Some((obs_cfg, Some(portable_root))) = Self::resolve_obs_config_root(&exe_path) {
+                Self::write_obs_config(
+                    &obs_cfg,
+                    &out_dir,
+                    width,
+                    height,
+                    fps,
+                    &encoder,
+                    capture_mic,
+                    replay_sec,
+                    self.port,
+                    false,
+                );
+                let _ = std::fs::write(portable_root.join("portable_mode"), b"");
+            }
+        }
 
         Ok(())
     }
@@ -578,18 +667,21 @@ impl ObsBridge {
         });
         drop(guard);
 
-        if let Some(engine_dir) = Self::obs_engine_dir() {
-            Self::write_portable_obs_profile(
-                &engine_dir,
-                &out_dir,
-                width,
-                height,
-                fps,
-                &encoder,
-                capture_mic,
-                replay_sec,
-                self.port,
-            );
+        if let Some((exe_path, _)) = Self::find_engine_executable() {
+            if let Some((obs_cfg, portable_root)) = Self::resolve_obs_config_root(&exe_path) {
+                Self::write_obs_config(
+                    &obs_cfg,
+                    &out_dir,
+                    width,
+                    height,
+                    fps,
+                    &encoder,
+                    capture_mic,
+                    replay_sec,
+                    self.port,
+                    portable_root.is_none(),
+                );
+            }
         }
 
         if self.probe_ws().await {
@@ -610,6 +702,9 @@ impl ObsBridge {
     }
 
     pub async fn shutdown_sidecar(&self) {
+        if self.probe_ws().await && self.is_recording().await {
+            let _ = self.send_obs_request("StopRecord").await;
+        }
         let child = {
             let mut guard = self.inner.lock().await;
             guard.sidecar_child.take()
@@ -653,6 +748,38 @@ impl ObsBridge {
         BASE64.encode(h2.finalize())
     }
 
+    fn effective_ws_password(&self) -> String {
+        if !self.password.is_empty() {
+            return self.password.clone();
+        }
+        if let Some((exe_path, _)) = Self::find_engine_executable() {
+            if let Some((obs_cfg, _)) = Self::resolve_obs_config_root(&exe_path) {
+                let ws_cfg_path = obs_cfg.join("plugin_config").join("obs-websocket").join("config.json");
+                if let Ok(raw) = std::fs::read_to_string(ws_cfg_path) {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                        if let Some(pw) = parsed.get("server_password").and_then(Value::as_str) {
+                            if !pw.is_empty() {
+                                return pw.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        String::new()
+    }
+
+    async fn wait_for_ws(&self, max_ms: u64) -> bool {
+        let steps = (max_ms / 400).max(1);
+        for _ in 0..steps {
+            if self.probe_ws().await {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        self.probe_ws().await
+    }
+
     async fn send_obs_request(&self, request_type: &str) -> Result<Value, String> {
         self.send_obs_request_with_data(request_type, None).await
     }
@@ -670,7 +797,7 @@ impl ObsBridge {
                 .map(|d| d.as_millis())
                 .unwrap_or(0)
         );
-        let password = self.password.clone();
+        let password = self.effective_ws_password();
         let req_type = request_type.to_string();
 
         timeout(Duration::from_millis(WS_OP_TIMEOUT_MS), async move {
@@ -849,7 +976,7 @@ impl ObsBridge {
     pub async fn start_recording(&self) -> Result<(), String> {
         if !self.probe_ws().await {
             self.try_launch_sidecar().await;
-            tokio::time::sleep(Duration::from_millis(1200)).await;
+            let _ = self.wait_for_ws(5000).await;
         }
         if !self.probe_ws().await {
             return Err(format!(
@@ -888,7 +1015,7 @@ impl ObsBridge {
     pub async fn start_replay_buffer(&self) -> Result<(), String> {
         if !self.probe_ws().await {
             self.try_launch_sidecar().await;
-            tokio::time::sleep(Duration::from_millis(1200)).await;
+            let _ = self.wait_for_ws(5000).await;
         }
         if !self.probe_ws().await {
             return Err("Native OBS engine is not running.".to_string());
