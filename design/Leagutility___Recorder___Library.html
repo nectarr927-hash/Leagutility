@@ -1,0 +1,516 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leagutility — Game Library</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="26d16688440a65b6===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#6366F1',
+        'on-primary': '#070707',
+        'primary-container': '#818CF8',
+        'on-primary-container': '#0B0D14',
+        'primary-tint': '#1D2238',
+        'on-primary-tint': '#C7D2FE',
+        'secondary': '#4ADE80',
+        'on-secondary': '#052E16',
+        'secondary-container': '#0F291E',
+        'on-secondary-container': '#86EFAC',
+        'tertiary': '#F5C451',
+        'on-tertiary': '#271C04',
+        'tertiary-container': '#2B220B',
+        'on-tertiary-container': '#FDE68A',
+        'error': '#F87171',
+        'on-error': '#1F0B0D',
+        'error-container': '#2D1418',
+        'on-error-container': '#FCA5A5',
+        'background': '#0F121B',
+        'on-background': '#F1F5F9',
+        'surface': '#0F121B',
+        'surface-dim': '#090B11',
+        'surface-bright': '#23293B',
+        'surface-container-lowest': '#141824',
+        'surface-container-low': '#191E2D',
+        'surface-container': '#1E2436',
+        'surface-container-high': '#23293B',
+        'surface-container-highest': '#2A3147',
+        'on-surface': '#F1F5F9',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#64748B',
+        'outline-variant': '#262D40',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#141824',
+        'discord': '#5865F2',
+        'on-discord': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; } .snow-card-frost { background-image: radial-gradient(ellipse 95% 55% at 50% 0%, rgba(248, 250, 252, 0.25) 0%, rgba(226, 232, 240, 0.08) 55%, transparent 100%), radial-gradient(circle at 8% 96%, rgba(241, 245, 249, 0.20) 0%, transparent 48%), radial-gradient(circle at 92% 96%, rgba(241, 245, 249, 0.18) 0%, transparent 45%); box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.48), inset 0 14px 24px -10px rgba(248, 250, 252, 0.34), inset 0 -12px 20px -14px rgba(226, 232, 240, 0.22); }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-screen flex">
+    <!-- Left App Sidebar (matches reference desktop layout) -->
+    <aside class="relative overflow-hidden w-60 shrink-0 min-h-screen bg-surface-container-lowest border-r border-outline-variant flex flex-col justify-between p-gutter-md">
+      <div class="flex flex-col gap-gutter-lg">
+        <!-- Brand -->
+        <div class="flex items-center justify-between gap-2 px-2">
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2 text-on-surface">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-primary text-on-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">bolt</span>
+            </span>
+            <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Leagutility</span>
+          </a>
+          <span class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">LOCAL</span>
+        </div>
+
+        <!-- Library Nav -->
+        <nav aria-label="Library sections" class="flex flex-col gap-1">
+          <span data-design-text-token="label-sm" class="px-2 pb-1 font-body text-label-sm text-on-surface-variant">LIBRARY</span>
+          <a href="../recorder-home/RecorderHome.html" aria-current="page" class="flex items-center gap-2.5 px-2.5 py-2 rounded bg-primary-tint text-on-primary-tint">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">sports_esports</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Games</span>
+          </a>
+          <a href="../match-replay/MatchReplay.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">analytics</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Match Replay</span>
+          </a>
+          <a href="../clip-editor/ClipEditor.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_cut</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Clips &amp; Discord</span>
+          </a>
+          <a href="../account-dashboard/AccountDashboard.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Account &amp; Builds</span>
+          </a>
+          <a href="../settings/Settings.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Settings</span>
+          </a>
+        </nav>
+
+        <!-- System & Storage -->
+        <div class="flex flex-col gap-3 px-2 pt-2 border-t border-outline-variant">
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">STORAGE</span>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-body-sm">
+              <span class="text-on-surface">Local NVMe</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">173 MB</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div class="w-1/4 h-full rounded-full bg-primary"></div>
+            </div>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">4.2 GB / 500 GB</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5 pt-2">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">VODS</span>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Recorded</span>
+              <span class="font-mono text-mono-sm text-on-surface tabular-nums">24</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Discord Sent</span>
+              <span class="font-mono text-mono-sm text-on-primary-tint tabular-nums">12</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Live Recorder Status with Animated Snow -->
+      <div class="relative flex flex-col gap-2 pt-gutter-md border-t border-outline-variant">
+        <!-- Animated Falling Snow Canvas -->
+        <canvas id="sidebar-snow-canvas" width="208" height="176" class="pointer-events-none absolute -top-36 left-0 w-full h-44" aria-hidden="true"></canvas>
+
+        <div class="relative p-2.5 rounded bg-surface-container-low border border-outline-variant snow-card-frost flex items-center justify-between gap-2">
+          <!-- Lush multi-layered snowbank cap resting on top edge of the card -->
+          <svg viewBox="0 0 208 20" preserveAspectRatio="none" class="pointer-events-none absolute -top-3 left-0 w-full h-5" aria-hidden="true">
+            <defs>
+              <linearGradient id="snowGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"></stop>
+                <stop offset="65%" stop-color="#E2E8F0" stop-opacity="0.88"></stop>
+                <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.0"></stop>
+              </linearGradient>
+              <filter id="snowGlow" x="-10%" y="-30%" width="120%" height="160%">
+                <feGaussianBlur stdDeviation="1.4"></feGaussianBlur>
+              </filter>
+            </defs>
+            <path d="M0,15 C10,5 24,3 42,8 C58,12 72,5 94,9 C114,12 132,4 156,7 C174,9 192,4 208,14 L208,18 L0,18 Z" fill="#FFFFFF" fill-opacity="0.45" filter="url(#snowGlow)"></path>
+            <path d="M2,13 C12,5 26,4 44,8 C60,11 76,6 96,9 C116,12 134,5 156,8 C174,10 192,5 206,13 L206,16 L2,16 Z" fill="url(#snowGrad)"></path>
+          </svg>
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-secondary"></span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface">Manual Record</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-primary-tint">Ready to capture</span>
+            </div>
+          </div>
+          <span class="px-1.5 py-0.5 rounded-sm bg-surface-container-high font-mono text-mono-sm text-on-surface">F8</span>
+        </div>
+        <div class="px-2 flex items-center justify-between font-mono text-mono-sm text-on-surface-variant tabular-nums">
+          <span>16 MB RAM</span>
+          <span>391 FPS</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Library Area -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Top Header -->
+      <header class="px-gutter-lg py-gutter-md border-b border-outline-variant bg-surface flex items-center justify-between gap-gutter-md">
+        <div>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Game Library</h1>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Browse and manage your recorded League of Legends matches</p>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant">
+            <span class="inline-block w-2 h-2 rounded-full bg-secondary"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">#duo-queue-clips</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">v0.5.81</span>
+        </div>
+      </header>
+
+      <main class="flex-1 px-gutter-lg py-gutter-lg pb-24 flex flex-col gap-gutter-md">
+        <!-- Search & Filter Bar -->
+        <div class="flex flex-col gap-gutter-sm">
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="w-full max-w-md">
+            <span class="sr-only">Search games</span>
+            <div class="relative flex items-center">
+              <span aria-hidden="true" class="material-symbols-outlined text-title-md text-on-surface-variant absolute left-3 pointer-events-none">search</span>
+              <input type="search" placeholder="Search games by champion, queue, or KDA..." class="w-full pl-9 pr-3 py-2 rounded bg-surface-container-low border border-outline-variant text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none">
+            </div>
+          </label>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary-tint border border-primary text-on-primary-tint font-body text-label-lg">
+                League of Legends
+              </span>
+              <select aria-label="Queue filter" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface-variant focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none">
+                <option>All Queues</option>
+                <option>Ranked Solo/Duo</option>
+                <option>Ranked Flex</option>
+              </select>
+              <select aria-label="Role filter" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface-variant focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none">
+                <option>All Roles</option>
+                <option>Bot</option>
+                <option>Mid</option>
+              </select>
+              <select aria-label="Result filter" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface-variant focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none">
+                <option>All Results</option>
+                <option>Victory</option>
+                <option>Defeat</option>
+              </select>
+              <select aria-label="Patch filter" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface-variant focus:border-primary focus-visible:ring-2 focus-visible:ring-primary focus:outline-none">
+                <option>Patch 14.23</option>
+                <option>All Patches</option>
+              </select>
+            </div>
+
+            <a href="../clip-editor/ClipEditor.html" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-discord text-on-discord hover:opacity-90 transition-opacity duration-state-change">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+              <span data-design-text-token="label-sm" class="font-body text-label-sm">Discord Share</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Full-Width Scannable Match Rows (matching reference list) -->
+        <div class="flex flex-col gap-2.5">
+          <!-- Row 1: Victory -->
+          <article class="rounded bg-surface-container-lowest border border-outline-variant hover:border-primary transition-colors duration-state-change flex items-center justify-between gap-4 p-3.5">
+            <div class="flex items-center gap-4 min-w-0">
+              <span class="w-1 h-12 rounded-full bg-secondary shrink-0"></span>
+              <div class="w-36 shrink-0 flex flex-col">
+                <span data-design-text-token="label-lg" class="font-body text-label-lg text-on-surface">Ranked Solo/Duo</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">2 hours ago · Patch 14.23</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">34m 18s</span>
+              </div>
+
+              <div class="w-40 shrink-0 flex flex-col">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Jhin</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">JhinMain#NA1 · Emerald IV</span>
+              </div>
+
+              <div class="w-32 shrink-0 flex flex-col">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">14 / 2 / 9</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">294 cs (8.6)</span>
+              </div>
+
+              <div class="hidden xl:flex items-center gap-2 text-on-surface-variant">
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant font-mono text-mono-sm">Collector · IE · RFC</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm">vs Caitlyn (6/7/5)</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-4 shrink-0">
+              <div class="flex flex-col items-end">
+                <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-primary-tint tabular-nums">9.7</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Score</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <a href="../match-replay/MatchReplay.html" class="px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Replay</span>
+                </a>
+                <button type="button" onclick="sendQuickToast(&#39;Jhin 14/2/9&#39;)" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-discord transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Send</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Row 2: Victory -->
+          <article class="rounded bg-surface-container-lowest border border-outline-variant hover:border-primary transition-colors duration-state-change flex items-center justify-between gap-4 p-3.5">
+            <div class="flex items-center gap-4 min-w-0">
+              <span class="w-1 h-12 rounded-full bg-secondary shrink-0"></span>
+              <div class="w-36 shrink-0 flex flex-col">
+                <span data-design-text-token="label-lg" class="font-body text-label-lg text-on-surface">Ranked Solo/Duo</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">5 hours ago · Patch 14.23</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">29m 44s</span>
+              </div>
+
+              <div class="w-40 shrink-0 flex flex-col">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Kai&#39;Sa</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">JhinMain#NA1 · Emerald IV</span>
+              </div>
+
+              <div class="w-32 shrink-0 flex flex-col">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">11 / 4 / 7</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">256 cs (8.6)</span>
+              </div>
+
+              <div class="hidden xl:flex items-center gap-2 text-on-surface-variant">
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant font-mono text-mono-sm">Kraken · Guinsoo · Nashor</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm">vs Jinx (4/8/6)</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-4 shrink-0">
+              <div class="flex flex-col items-end">
+                <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-primary-tint tabular-nums">8.9</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Score</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <a href="../match-replay/MatchReplay.html" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Replay</span>
+                </a>
+                <button type="button" onclick="sendQuickToast(&#39;Kai\&#39;Sa 11/4/7&#39;)" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-discord transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Send</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Row 3: Defeat -->
+          <article class="rounded bg-surface-container-lowest border border-outline-variant hover:border-primary transition-colors duration-state-change flex items-center justify-between gap-4 p-3.5">
+            <div class="flex items-center gap-4 min-w-0">
+              <span class="w-1 h-12 rounded-full bg-error shrink-0"></span>
+              <div class="w-36 shrink-0 flex flex-col">
+                <span data-design-text-token="label-lg" class="font-body text-label-lg text-on-surface">Ranked Flex</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Yesterday · Patch 14.23</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">37m 10s</span>
+              </div>
+
+              <div class="w-40 shrink-0 flex flex-col">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Ezreal</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">JhinMain#NA1 · Emerald IV</span>
+              </div>
+
+              <div class="w-32 shrink-0 flex flex-col">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-error tabular-nums">6 / 7 / 5</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">268 cs (7.2)</span>
+              </div>
+
+              <div class="hidden xl:flex items-center gap-2 text-on-surface-variant">
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant font-mono text-mono-sm">Trinity · Manamune · Serylda</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm">vs Draven (12/4/8)</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-4 shrink-0">
+              <div class="flex flex-col items-end">
+                <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-surface-variant tabular-nums">7.1</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Score</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <a href="../match-replay/MatchReplay.html" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Replay</span>
+                </a>
+                <button type="button" onclick="sendQuickToast(&#39;Ezreal 6/7/5&#39;)" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-discord transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Send</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Row 4: Victory -->
+          <article class="rounded bg-surface-container-lowest border border-outline-variant hover:border-primary transition-colors duration-state-change flex items-center justify-between gap-4 p-3.5">
+            <div class="flex items-center gap-4 min-w-0">
+              <span class="w-1 h-12 rounded-full bg-secondary shrink-0"></span>
+              <div class="w-36 shrink-0 flex flex-col">
+                <span data-design-text-token="label-lg" class="font-body text-label-lg text-on-surface">Ranked Solo/Duo</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Yesterday · Patch 14.23</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">31m 05s</span>
+              </div>
+
+              <div class="w-40 shrink-0 flex flex-col">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Vayne</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">JhinMain#NA1 · Emerald IV</span>
+              </div>
+
+              <div class="w-32 shrink-0 flex flex-col">
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">19 / 3 / 8</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">279 cs (9.0)</span>
+              </div>
+
+              <div class="hidden xl:flex items-center gap-2 text-on-surface-variant">
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant font-mono text-mono-sm">BORK · Guinsoo · Terminus</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm">vs Lucian (5/9/4)</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-4 shrink-0">
+              <div class="flex flex-col items-end">
+                <span data-design-text-token="mono-lg" class="font-mono text-mono-lg text-on-primary-tint tabular-nums">9.9</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Score</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <a href="../match-replay/MatchReplay.html" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Replay</span>
+                </a>
+                <button type="button" onclick="sendQuickToast(&#39;Vayne 19/3/8&#39;)" class="px-3 py-1.5 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-discord transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm" class="font-body text-label-sm">Send</span>
+                </button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Webhook Confirmation Toast -->
+  <div id="webhook-toast" hidden class="fixed bottom-6 right-6 z-40 px-4 py-3 rounded bg-surface-container-high text-on-surface border border-outline-variant flex items-center gap-3">
+    <span class="material-symbols-outlined text-secondary text-headline-md" aria-hidden="true">check_circle</span>
+    <span id="toast-message" data-design-text-token="body-md" class="font-body text-body-md">Posted to #duo-queue-clips</span>
+  </div>
+
+  <script>
+    function sendQuickToast(label) {
+      const toast = document.getElementById('webhook-toast');
+      document.getElementById('toast-message').textContent = 'Sent ' + label + ' summary to #duo-queue-clips';
+      toast.hidden = false;
+      setTimeout(() => { toast.hidden = true; }, 2800);
+    }
+
+    (function initSidebarSnow() {
+      const canvas = document.getElementById('sidebar-snow-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      const flakes = Array.from({ length: 48 }, (_, i) => ({
+        x: ((i * 37) % w) + Math.random() * 8,
+        y: Math.random() * h,
+        r: 0.65 + Math.random() * 1.25,
+        vy: 0.28 + Math.random() * 0.45,
+        vx: (Math.random() - 0.5) * 0.14,
+        alpha: 0.25 + Math.random() * 0.65,
+        sway: 0.18 + Math.random() * 0.25,
+        phase: Math.random() * Math.PI * 2
+      }));
+      let t = 0;
+      function drawFrame(advance) {
+        ctx.clearRect(0, 0, w, h);
+        for (const f of flakes) {
+          if (advance) {
+            f.y += f.vy;
+            f.x += f.vx + Math.sin(t * 0.018 + f.phase) * f.sway;
+            if (f.y > h + 2) { f.y = -2; f.x = Math.random() * w; }
+            if (f.x < -2) f.x = w + 2;
+            if (f.x > w + 2) f.x = -2;
+          }
+          const topFade = Math.min(1, Math.max(0, f.y / 38));
+          const bottomFade = f.y > h - 22 ? Math.max(0, (h - f.y) / 22) : 1;
+          ctx.fillStyle = `rgba(241, 245, 249, ${(f.alpha * topFade * bottomFade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        t++;
+      }
+      drawFrame(false);
+      function tick() {
+        drawFrame(true);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,845 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leagutility — Match Replay &amp; Stats</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="26d16688440a65b6===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#6366F1',
+        'on-primary': '#070707',
+        'primary-container': '#818CF8',
+        'on-primary-container': '#0B0D14',
+        'primary-tint': '#1D2238',
+        'on-primary-tint': '#C7D2FE',
+        'secondary': '#4ADE80',
+        'on-secondary': '#052E16',
+        'secondary-container': '#0F291E',
+        'on-secondary-container': '#86EFAC',
+        'tertiary': '#F5C451',
+        'on-tertiary': '#271C04',
+        'tertiary-container': '#2B220B',
+        'on-tertiary-container': '#FDE68A',
+        'error': '#F87171',
+        'on-error': '#1F0B0D',
+        'error-container': '#2D1418',
+        'on-error-container': '#FCA5A5',
+        'background': '#0F121B',
+        'on-background': '#F1F5F9',
+        'surface': '#0F121B',
+        'surface-dim': '#090B11',
+        'surface-bright': '#23293B',
+        'surface-container-lowest': '#141824',
+        'surface-container-low': '#191E2D',
+        'surface-container': '#1E2436',
+        'surface-container-high': '#23293B',
+        'surface-container-highest': '#2A3147',
+        'on-surface': '#F1F5F9',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#64748B',
+        'outline-variant': '#262D40',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#141824',
+        'discord': '#5865F2',
+        'on-discord': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; } .snow-card-frost { background-image: radial-gradient(ellipse 95% 55% at 50% 0%, rgba(248, 250, 252, 0.25) 0%, rgba(226, 232, 240, 0.08) 55%, transparent 100%), radial-gradient(circle at 8% 96%, rgba(241, 245, 249, 0.20) 0%, transparent 48%), radial-gradient(circle at 92% 96%, rgba(241, 245, 249, 0.18) 0%, transparent 45%); box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.48), inset 0 14px 24px -10px rgba(248, 250, 252, 0.34), inset 0 -12px 20px -14px rgba(226, 232, 240, 0.22); }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-screen flex">
+    <!-- Left App Sidebar -->
+    <aside class="relative overflow-hidden w-60 shrink-0 min-h-screen bg-surface-container-lowest border-r border-outline-variant flex flex-col justify-between p-gutter-md">
+      <div class="flex flex-col gap-gutter-lg">
+        <!-- Brand -->
+        <div class="flex items-center justify-between gap-2 px-2">
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2 text-on-surface">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-primary text-on-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">bolt</span>
+            </span>
+            <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Leagutility</span>
+          </a>
+          <span class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">LOCAL</span>
+        </div>
+
+        <!-- Library Nav -->
+        <nav aria-label="Library sections" class="flex flex-col gap-1">
+          <span data-design-text-token="label-sm" class="px-2 pb-1 font-body text-label-sm text-on-surface-variant">LIBRARY</span>
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">sports_esports</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Games</span>
+          </a>
+          <a href="../match-replay/MatchReplay.html" aria-current="page" class="flex items-center gap-2.5 px-2.5 py-2 rounded bg-primary-tint text-on-primary-tint">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">analytics</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Match Replay</span>
+          </a>
+          <a href="../clip-editor/ClipEditor.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_cut</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Clips &amp; Discord</span>
+          </a>
+          <a href="../account-dashboard/AccountDashboard.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Account &amp; Builds</span>
+          </a>
+          <a href="../settings/Settings.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Settings</span>
+          </a>
+        </nav>
+
+        <!-- System & Storage -->
+        <div class="flex flex-col gap-3 px-2 pt-2 border-t border-outline-variant">
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">STORAGE</span>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-body-sm">
+              <span class="text-on-surface">Local NVMe</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">173 MB</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div class="w-1/4 h-full rounded-full bg-primary"></div>
+            </div>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">4.2 GB / 500 GB</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5 pt-2">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">VODS</span>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Recorded</span>
+              <span class="font-mono text-mono-sm text-on-surface tabular-nums">24</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Discord Sent</span>
+              <span class="font-mono text-mono-sm text-on-primary-tint tabular-nums">12</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Live Recorder Status with Animated Snow -->
+      <div class="relative flex flex-col gap-2 pt-gutter-md border-t border-outline-variant">
+        <!-- Animated Falling Snow Canvas -->
+        <canvas id="sidebar-snow-canvas" width="208" height="176" class="pointer-events-none absolute -top-36 left-0 w-full h-44" aria-hidden="true"></canvas>
+
+        <div class="relative p-2.5 rounded bg-surface-container-low border border-outline-variant snow-card-frost flex items-center justify-between gap-2">
+          <!-- Lush multi-layered snowbank cap resting on top edge of the card -->
+          <svg viewBox="0 0 208 20" preserveAspectRatio="none" class="pointer-events-none absolute -top-3 left-0 w-full h-5" aria-hidden="true">
+            <defs>
+              <linearGradient id="snowGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"></stop>
+                <stop offset="65%" stop-color="#E2E8F0" stop-opacity="0.88"></stop>
+                <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.0"></stop>
+              </linearGradient>
+              <filter id="snowGlow" x="-10%" y="-30%" width="120%" height="160%">
+                <feGaussianBlur stdDeviation="1.4"></feGaussianBlur>
+              </filter>
+            </defs>
+            <path d="M0,15 C10,5 24,3 42,8 C58,12 72,5 94,9 C114,12 132,4 156,7 C174,9 192,4 208,14 L208,18 L0,18 Z" fill="#FFFFFF" fill-opacity="0.45" filter="url(#snowGlow)"></path>
+            <path d="M2,13 C12,5 26,4 44,8 C60,11 76,6 96,9 C116,12 134,5 156,8 C174,10 192,5 206,13 L206,16 L2,16 Z" fill="url(#snowGrad)"></path>
+          </svg>
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-secondary"></span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface">Manual Record</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-primary-tint">Ready to capture</span>
+            </div>
+          </div>
+          <span class="px-1.5 py-0.5 rounded-sm bg-surface-container-high font-mono text-mono-sm text-on-surface">F8</span>
+        </div>
+        <div class="px-2 flex items-center justify-between font-mono text-mono-sm text-on-surface-variant tabular-nums">
+          <span>16 MB RAM</span>
+          <span>391 FPS</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main 2-Column Replay & Inspector Studio -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <main class="flex-1 w-full px-gutter-lg py-gutter-lg pb-24 flex flex-col gap-gutter-md">
+      <!-- Match Header -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <a href="../recorder-home/RecorderHome.html" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Library</span>
+          </a>
+          <div class="flex flex-col">
+            <div class="flex items-center gap-2">
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Ranked Solo · Jhin</h1>
+              <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" class="inline-flex items-center px-2 py-0.5 rounded-sm bg-secondary-container text-on-secondary-container">
+                <span data-design-text-token="label-sm" class="font-body text-label-sm">Victory</span>
+              </span>
+            </div>
+            <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">14 / 2 / 9 · 34m 18s · Emerald IV · Recorded Nov 21</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm shrink-0">
+          <a href="../clip-editor/ClipEditor.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_cut</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Clip F8</span>
+          </a>
+          <button type="button" onclick="quickDiscordSend()" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Send to Discord</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Studio Grid: 8 cols Video + Gold Graph | 4 cols Stats Inspector -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-start">
+        <!-- Left 8 cols -->
+        <section class="lg:col-span-8 flex flex-col gap-gutter-md">
+          <article class="rounded bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
+            <div class="relative bg-surface-dim">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrBczqw_J5UqdbG1Kmvkb3WmYJG2vyJmZEvp6S56Dov3SgK7CSqpQApUHnY9m7SdGPhBBxL4LvwQgfsXa120EDhDoowrjS4ow93eMU8V0hFfusVb3yq6aUGPRMcZBH0bgLXCc-yQT2XzIsnSD87JLKL5HanocOfJ2Bf8lB1rhClzT_M-7k3Eiz4VWfoStGt1Eyg6bUoTxr7bfqNFUVzfqZ1NvQJ9dnw1suRI9aYxqSbiOrGfYoIUsOiBw-ajZA" alt="League of Legends match replay video frame" class="w-full h-96 object-cover" data-stitch-original-src="ec61653be327794e===../../images/lol_botlane_replay.jpg">
+              <div class="absolute top-3 right-3 px-2.5 py-1 rounded-sm bg-surface-dim text-on-surface border border-outline-variant font-mono text-mono-sm tabular-nums">
+                46 vs 56 · 14/2/9 · 294 CS · 391 FPS
+              </div>
+            </div>
+
+            <!-- Minimalist Scrubber & Icon Event Markers -->
+            <div class="px-gutter-md py-3 border-t border-outline-variant flex flex-col gap-2.5">
+              <!-- Track with Kill / Death / Objective Icon Markers -->
+              <div class="relative w-full h-7 flex items-center" aria-label="Replay timeline with event markers">
+                <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+                  <div id="scrubber-progress" class="h-full bg-primary rounded-full transition-all duration-state-change" style="width: 54%"></div>
+                </div>
+                <button type="button" data-cat="grubs" title="05:40 Grubs" onclick="jumpToEvent(&#39;05:40&#39;, &#39;Voidgrubs Secured (3/3)&#39;, 14)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 14%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">bug_report</span>
+                </button>
+                <button type="button" data-cat="kills" title="06:14 Kill" onclick="jumpToEvent(&#39;06:14&#39;, &#39;First Blood Kill vs Caitlyn&#39;, 20)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-secondary border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 20%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">swords</span>
+                </button>
+                <button type="button" data-cat="dragon" title="10:12 Dragon" onclick="jumpToEvent(&#39;10:12&#39;, &#39;Infernal Dragon Secured&#39;, 30)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 30%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">local_fire_department</span>
+                </button>
+                <button type="button" data-cat="deaths" title="12:30 Death" onclick="jumpToEvent(&#39;12:30&#39;, &#39;Bot Gank Death (Master Yi)&#39;, 37)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-error border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 37%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">skull</span>
+                </button>
+                <button type="button" data-cat="herald" title="14:55 Rift Herald" onclick="jumpToEvent(&#39;14:55&#39;, &#39;Rift Herald Secured&#39;, 44)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 44%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">flag</span>
+                </button>
+                <button type="button" data-cat="baron" title="18:42 Baron" onclick="jumpToEvent(&#39;18:42&#39;, &#39;Baron + F8 Quadra&#39;, 54)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-primary-tint text-on-primary-tint border border-primary flex items-center justify-center hover:scale-110 transition-all" style="left: 54%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">trophy</span>
+                </button>
+                <button type="button" data-cat="kills" title="21:10 Kill" onclick="jumpToEvent(&#39;21:10&#39;, &#39;Double Kill Mid&#39;, 62)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-secondary border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 62%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">swords</span>
+                </button>
+                <button type="button" data-cat="dragon" title="24:15 Dragon" onclick="jumpToEvent(&#39;24:15&#39;, &#39;Infernal Soul Claimed&#39;, 71)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 71%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">local_fire_department</span>
+                </button>
+                <button type="button" data-cat="deaths" title="27:40 Death" onclick="jumpToEvent(&#39;27:40&#39;, &#39;Caught at Red Buff&#39;, 81)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-error border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 81%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">skull</span>
+                </button>
+                <button type="button" data-cat="baron" title="31:08 Baron" onclick="jumpToEvent(&#39;31:08&#39;, &#39;Baron Power Play + Ace&#39;, 91)" class="tl-marker absolute -translate-x-1/2 w-5 h-5 rounded-full bg-primary-tint text-on-primary-tint border border-primary flex items-center justify-center hover:scale-110 transition-all" style="left: 91%">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">trophy</span>
+                </button>
+              </div>
+
+              <div class="flex items-center justify-between gap-4">
+                <div class="flex items-center gap-2.5">
+                  <button type="button" aria-label="Play or pause replay" class="inline-flex items-center justify-center w-8 h-8 rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+                    <span class="material-symbols-outlined text-title-md" aria-hidden="true">play_arrow</span>
+                  </button>
+                  <span id="scrubber-time" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums">18:42 / 34:18</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span id="active-event-label" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Baron + F8 Quadra</span>
+                  <button type="button" onclick="attachNoteToCurrentEvent()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-surface-container-high border border-outline-variant text-on-surface hover:border-primary font-mono text-mono-sm transition-colors">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">edit_note</span>
+                    <span>+ Note</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Gold, CS, XP & APM Graphs -->
+          <article class="rounded bg-surface-container-lowest border border-outline-variant p-gutter-md flex flex-col gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-3">
+                <div role="tablist" aria-label="Telemetry graph metric" class="inline-flex items-center gap-1 p-1 rounded bg-surface-container-low border border-outline-variant">
+                  <button type="button" id="graph-btn-gold" onclick="switchGraph(&#39;gold&#39;)" class="px-2.5 py-1 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">Gold</button>
+                  <button type="button" id="graph-btn-cs" onclick="switchGraph(&#39;cs&#39;)" class="px-2.5 py-1 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">CS</button>
+                  <button type="button" id="graph-btn-xp" onclick="switchGraph(&#39;xp&#39;)" class="px-2.5 py-1 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">XP</button>
+                  <button type="button" id="graph-btn-apm" onclick="switchGraph(&#39;apm&#39;)" class="px-2.5 py-1 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">APM</button>
+                </div>
+                <span id="graph-delta" data-design-text-token="mono-md" class="font-mono text-mono-md text-secondary tabular-nums">+3.2k gold lead</span>
+              </div>
+              <span id="graph-peak" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Peak +6.4k at 31:00</span>
+            </div>
+
+            <svg viewBox="0 0 600 90" class="w-full h-24" aria-label="Match telemetry graph over time">
+              <line x1="0" y1="60" x2="600" y2="60" stroke="#262D40" stroke-width="1" stroke-dasharray="4 4"></line>
+              <path id="graph-area" d="M0 60 L80 56 L160 64 L240 48 L320 34 L420 26 L520 14 L600 18 L600 60 Z" fill="#6366F1" fill-opacity="0.22"></path>
+              <path id="graph-line" d="M0 60 L80 56 L160 64 L240 48 L320 34 L420 26 L520 14 L600 18" fill="none" stroke="#818CF8" stroke-width="2"></path>
+              <circle cx="320" cy="34" r="4" fill="#4ADE80"></circle>
+            </svg>
+
+            <div class="flex items-center justify-between font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              <span>0:00</span>
+              <span>10:00</span>
+              <span>20:00</span>
+              <span>30:00</span>
+              <span>34:18</span>
+            </div>
+          </article>
+
+        </section>
+
+        <!-- Right 4 cols: Compact Inspector (matches reference right panel) -->
+        <aside class="lg:col-span-4 rounded bg-surface-container-lowest border border-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <!-- Tabs -->
+          <div role="tablist" aria-label="Inspector tabs" class="flex items-center gap-4 border-b border-outline-variant">
+            <button role="tab" id="tab-stats" aria-selected="true" onclick="switchInspector(&#39;stats&#39;)" class="insp-btn pb-2 border-b-2 border-primary text-on-surface font-body text-label-lg">Stats</button>
+            <button role="tab" id="tab-discord" aria-selected="false" onclick="switchInspector(&#39;discord&#39;)" class="insp-btn pb-2 border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-body text-label-lg">Discord</button>
+          </div>
+
+          <div id="panel-stats" class="flex flex-col gap-gutter-md">
+            <!-- Player Profile + 9.7 Score -->
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <span class="inline-flex items-center justify-center w-9 h-9 rounded bg-primary-tint text-on-primary-tint border border-primary shrink-0" title="Jhin">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">my_location</span>
+                </span>
+                <div>
+                  <h2 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Jhin · JhinMain#NA1</h2>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Bot · Emerald IV · 58% WR</p>
+                </div>
+              </div>
+              <span class="inline-flex items-center justify-center w-10 h-10 rounded-full border-2 border-secondary font-mono text-mono-md text-secondary tabular-nums">9.7</span>
+            </div>
+
+            <div class="grid grid-cols-4 gap-2 text-center p-2.5 rounded bg-surface-container-low border border-outline-variant">
+              <div>
+                <span class="block font-body text-body-sm text-on-surface-variant">CS</span>
+                <span class="font-mono text-mono-md text-on-surface tabular-nums">294</span>
+              </div>
+              <div>
+                <span class="block font-body text-body-sm text-on-surface-variant">Gold</span>
+                <span class="font-mono text-mono-md text-on-surface tabular-nums">15.8k</span>
+              </div>
+              <div>
+                <span class="block font-body text-body-sm text-on-surface-variant">KP</span>
+                <span class="font-mono text-mono-md text-on-surface tabular-nums">59%</span>
+              </div>
+              <div>
+                <span class="block font-body text-body-sm text-on-surface-variant">Vision</span>
+                <span class="font-mono text-mono-md text-on-surface tabular-nums">27</span>
+              </div>
+            </div>
+
+            <!-- Pentagon Radar Chart -->
+            <div class="flex items-center justify-center py-1">
+              <svg viewBox="0 0 200 150" class="w-48 h-36" aria-label="Performance radar chart">
+                <polygon points="100,20 155,55 135,120 65,120 45,55" fill="none" stroke="#262D40" stroke-width="1"></polygon>
+                <polygon points="100,40 135,62 122,102 78,102 65,62" fill="none" stroke="#262D40" stroke-width="1"></polygon>
+                <polygon points="100,24 148,60 128,112 76,105 56,58" fill="#6366F1" fill-opacity="0.32" stroke="#818CF8" stroke-width="1.5"></polygon>
+                <text x="100" y="13" text-anchor="middle" fill="#94A3B8" font-size="9">Damage</text>
+                <text x="164" y="57" text-anchor="start" fill="#94A3B8" font-size="9">Taken</text>
+                <text x="142" y="133" text-anchor="middle" fill="#94A3B8" font-size="9">Gold</text>
+                <text x="58" y="133" text-anchor="middle" fill="#94A3B8" font-size="9">Vision</text>
+                <text x="36" y="57" text-anchor="end" fill="#94A3B8" font-size="9">CS</text>
+              </svg>
+            </div>
+
+            <!-- Both Team Scoreboards -->
+            <div class="flex flex-col gap-2">
+              <div class="flex items-center justify-between text-label-sm text-secondary">
+                <span>Victory · Blue Team</span>
+                <span class="font-mono text-mono-sm text-on-surface-variant">K/D/A · DMG</span>
+              </div>
+              <div class="flex flex-col divide-y divide-outline-variant rounded bg-surface-container-low border border-outline-variant text-body-sm">
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Aatrox">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">swords</span>
+                    </span>
+                    <span class="text-on-surface">Aatrox</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">7/4/11 · 27.2k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Viego">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">crown</span>
+                    </span>
+                    <span class="text-on-surface">Viego</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">9/5/14 · 24.8k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Orianna">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">blur_circular</span>
+                    </span>
+                    <span class="text-on-surface">Orianna</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">8/3/16 · 31.5k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between bg-primary-tint">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-primary text-on-primary" title="Jhin">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">my_location</span>
+                    </span>
+                    <span class="text-on-primary-tint font-semibold">Jhin (You)</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-primary-tint tabular-nums">14/2/9 · 38.4k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Nautilus">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">anchor</span>
+                    </span>
+                    <span class="text-on-surface">Nautilus</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">1/6/23 · 11.4k</span>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between text-label-sm text-error pt-1">
+                <span>Defeat · Red Team</span>
+                <span class="font-mono text-mono-sm text-on-surface-variant">K/D/A · DMG</span>
+              </div>
+              <div class="flex flex-col divide-y divide-outline-variant rounded bg-surface-container-low border border-outline-variant text-body-sm">
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Pantheon">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">shield</span>
+                    </span>
+                    <span class="text-on-surface">Pantheon</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">8/7/6 · 29.4k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Master Yi">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">flash_on</span>
+                    </span>
+                    <span class="text-on-surface">Master Yi</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">6/8/5 · 25.1k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Diana">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">dark_mode</span>
+                    </span>
+                    <span class="text-on-surface">Diana</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">2/9/9 · 19.6k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Caitlyn">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">gps_fixed</span>
+                    </span>
+                    <span class="text-on-surface">Caitlyn</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">6/7/5 · 29.1k</span>
+                </div>
+                <div class="px-2.5 py-1.5 flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant" title="Lux">
+                      <span class="material-symbols-outlined text-body-sm" aria-hidden="true">light_mode</span>
+                    </span>
+                    <span class="text-on-surface">Lux</span>
+                  </div>
+                  <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">1/8/14 · 14.2k</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lane Matchup Comparison -->
+            <div class="flex flex-col gap-1.5 pt-1">
+              <div class="flex items-center justify-between text-label-sm">
+                <span class="text-on-surface">Lane Matchup</span>
+                <div class="flex items-center gap-1.5 text-on-surface-variant">
+                  <span class="inline-flex items-center justify-center w-4 h-4 rounded-sm bg-primary-tint text-on-primary-tint">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">my_location</span>
+                  </span>
+                  <span>Jhin vs Caitlyn</span>
+                  <span class="inline-flex items-center justify-center w-4 h-4 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">gps_fixed</span>
+                  </span>
+                </div>
+              </div>
+              <div class="flex items-center justify-between font-mono text-mono-sm tabular-nums">
+                <span class="text-secondary">294</span>
+                <span class="text-on-surface-variant">CS</span>
+                <span class="text-on-surface-variant">241</span>
+              </div>
+              <div class="flex items-center justify-between font-mono text-mono-sm tabular-nums">
+                <span class="text-secondary">15.8k</span>
+                <span class="text-on-surface-variant">Gold</span>
+                <span class="text-on-surface-variant">12.9k</span>
+              </div>
+              <div class="flex items-center justify-between font-mono text-mono-sm tabular-nums">
+                <span class="text-secondary">38.4k</span>
+                <span class="text-on-surface-variant">Damage</span>
+                <span class="text-on-surface-variant">29.1k</span>
+              </div>
+              <div class="flex items-center justify-between font-mono text-mono-sm tabular-nums">
+                <span class="text-secondary">27</span>
+                <span class="text-on-surface-variant">Vision</span>
+                <span class="text-on-surface-variant">19</span>
+              </div>
+            </div>
+
+            <!-- Item Build History -->
+            <div class="flex flex-col gap-1.5 pt-1">
+              <div class="flex items-center justify-between text-label-sm">
+                <span class="text-on-surface">Item Build History</span>
+                <span class="font-mono text-mono-sm text-on-surface-variant">6 items</span>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 font-mono text-mono-sm tabular-nums">
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant text-on-surface">08:12 Collector</span>
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant text-on-surface">14:40 Infinity Edge</span>
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant text-on-surface">20:15 LDR</span>
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant text-on-surface">25:30 RFC</span>
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant text-on-surface">29:50 Bloodthirster</span>
+                <span class="px-2 py-1 rounded-sm bg-surface-container-low border border-outline-variant text-on-surface">33:10 Guardian Angel</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Game & Kill/Death Notes Tab -->
+          <div id="panel-notes" hidden class="flex flex-col gap-gutter-md">
+            <form onsubmit="addMatchNote(event)" class="flex flex-col gap-2">
+              <label class="flex flex-col gap-1">
+                <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">Attach to Kill / Death or Game</span>
+                <select id="note-event-select" class="w-full px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                  <option value="Game">General Game Note</option>
+                  <option value="06:14 Kill">06:14 · Kill (First Blood vs Caitlyn)</option>
+                  <option value="12:30 Death">12:30 · Death (Bot Gank - Master Yi)</option>
+                  <option value="21:10 Kill">21:10 · Kill (Double Kill Mid)</option>
+                  <option value="27:40 Death">27:40 · Death (Caught at Red Buff)</option>
+                  <option value="18:42 Baron">18:42 · Baron + F8 Quadra</option>
+                </select>
+              </label>
+              <textarea id="match-note-input" rows="2" placeholder="Note why this kill worked or how to avoid this death..." class="w-full px-3 py-2 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"></textarea>
+              <div class="flex justify-end">
+                <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">edit_note</span>
+                  <span data-design-text-token="label-lg" class="font-body text-label-lg">Attach Note</span>
+                </button>
+              </div>
+            </form>
+
+            <div id="match-notes-list" class="flex flex-col gap-2">
+              <!-- Populated by renderMatchNotes() -->
+            </div>
+          </div>
+
+          <!-- Discord Quick Share Tab -->
+          <div id="panel-discord" hidden class="flex flex-col gap-3">
+            <p class="text-body-sm text-on-surface-variant">Send this match card and F8 highlight straight to your Discord webhook.</p>
+            <div class="p-3 rounded bg-surface-container-low border border-outline-variant">
+              <span class="block font-mono text-mono-sm text-on-primary-tint">#duo-queue-clips</span>
+              <span class="block font-headline text-title-md text-on-surface">Jhin · 14/2/9 · Victory</span>
+            </div>
+            <button type="button" onclick="quickDiscordSend()" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-discord text-on-discord hover:opacity-90">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+              <span class="font-body text-label-lg">Post Match to Discord</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="replay-toast" hidden class="fixed bottom-6 right-6 z-40 px-4 py-3 rounded bg-surface-container-high text-on-surface border border-outline-variant flex items-center gap-3">
+    <span class="material-symbols-outlined text-secondary text-headline-md" aria-hidden="true">check_circle</span>
+    <span id="replay-toast-text" data-design-text-token="body-md" class="font-body text-body-md">Match summary &amp; F8 clip posted to #duo-queue-clips</span>
+  </div>
+
+  <script>
+    const graphMetrics = {
+      gold: { delta: '+3.2k gold lead', peak: 'Peak +6.4k at 31:00', line: 'M0 60 L80 56 L160 64 L240 48 L320 34 L420 26 L520 14 L600 18', area: 'M0 60 L80 56 L160 64 L240 48 L320 34 L420 26 L520 14 L600 18 L600 60 Z' },
+      cs:   { delta: '294 CS (8.6/min)', peak: '+53 CS vs Caitlyn', line: 'M0 60 L80 52 L160 44 L240 38 L320 28 L420 22 L520 16 L600 12', area: 'M0 60 L80 52 L160 44 L240 38 L320 28 L420 22 L520 16 L600 12 L600 60 Z' },
+      xp:   { delta: '+1,420 XP lead', peak: 'Level 18 at 30:40', line: 'M0 60 L80 54 L160 48 L240 40 L320 30 L420 24 L520 18 L600 14', area: 'M0 60 L80 54 L160 48 L240 40 L320 30 L420 24 L520 18 L600 14 L600 60 Z' },
+      apm:  { delta: '148 avg APM', peak: 'Peak 236 APM at 18:42', line: 'M0 55 L80 44 L160 50 L240 36 L320 16 L420 34 L520 22 L600 30', area: 'M0 55 L80 44 L160 50 L240 36 L320 16 L420 34 L520 22 L600 30 L600 60 Z' }
+    };
+    function switchGraph(key) {
+      const m = graphMetrics[key];
+      document.getElementById('graph-delta').textContent = m.delta;
+      document.getElementById('graph-peak').textContent = m.peak;
+      document.getElementById('graph-line').setAttribute('d', m.line);
+      document.getElementById('graph-area').setAttribute('d', m.area);
+      ['gold', 'cs', 'xp', 'apm'].forEach(k => {
+        document.getElementById('graph-btn-' + k).className = k === key
+          ? 'px-2.5 py-1 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm'
+          : 'px-2.5 py-1 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm';
+      });
+    }
+    function jumpToEvent(time, label, pct) {
+      document.getElementById('scrubber-time').textContent = time + ' / 34:18';
+      document.getElementById('active-event-label').textContent = label;
+      if (typeof pct === 'number') {
+        document.getElementById('scrubber-progress').style.width = pct + '%';
+      }
+    }
+
+    const selectedCategories = new Set(['kills', 'baron']);
+    const categoryActiveStyles = {
+      kills:  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-secondary-container text-on-secondary-container border border-secondary font-mono text-mono-sm transition-opacity',
+      deaths: 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-error-container text-on-error-container border border-error font-mono text-mono-sm transition-opacity',
+      baron:  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-primary-tint text-on-primary-tint border border-primary font-mono text-mono-sm transition-opacity',
+      dragon: 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-high text-tertiary border border-tertiary font-mono text-mono-sm transition-opacity',
+      grubs:  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-primary-tint text-on-primary-tint border border-outline font-mono text-mono-sm transition-opacity',
+      herald: 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-primary-tint text-on-primary-tint border border-primary-container font-mono text-mono-sm transition-opacity'
+    };
+    const categoryInactiveClass = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface transition-colors';
+
+    function toggleCategory(cat) {
+      if (selectedCategories.has(cat)) {
+        selectedCategories.delete(cat);
+      } else {
+        selectedCategories.add(cat);
+      }
+      const btn = document.getElementById('filter-' + cat);
+      const isOn = selectedCategories.has(cat);
+      btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+      btn.className = isOn ? categoryActiveStyles[cat] : categoryInactiveClass;
+
+      let count = 0;
+      document.querySelectorAll('.tl-chip').forEach(chip => {
+        const match = selectedCategories.size === 0 || selectedCategories.has(chip.dataset.cat);
+        chip.classList.toggle('opacity-35', !match);
+        if (selectedCategories.has(chip.dataset.cat)) count++;
+      });
+      document.querySelectorAll('.tl-marker').forEach(marker => {
+        const match = selectedCategories.size === 0 || selectedCategories.has(marker.dataset.cat);
+        marker.classList.toggle('opacity-25', !match);
+      });
+
+      const totalSec = count * 12;
+      const mins = Math.floor(totalSec / 60);
+      const secs = String(totalSec % 60).padStart(2, '0');
+      document.getElementById('stitch-summary').textContent = count === 0
+        ? 'Select 1+ types'
+        : count + (count === 1 ? ' clip' : ' clips') + ' · ~' + mins + ':' + secs;
+    }
+
+    function createHighlight() {
+      const chips = Array.from(document.querySelectorAll('.tl-chip'))
+        .filter(c => selectedCategories.has(c.dataset.cat));
+      if (chips.length === 0) {
+        showToast('Select at least one event type (Kills, Deaths, Baron, Dragon, Grubs, or Herald).');
+        return;
+      }
+      const segments = chips.map(c => c.textContent.trim()).join(' → ');
+      document.getElementById('stitched-segments').textContent = segments;
+      document.getElementById('stitched-reel').hidden = false;
+      showToast('Patched ' + chips.length + ' selected ' + (chips.length === 1 ? 'clip' : 'clips') + ' into highlight reel.');
+    }
+
+    function switchInspector(tab) {
+      ['stats', 'notes', 'discord'].forEach(t => {
+        const panel = document.getElementById('panel-' + t);
+        const btn = document.getElementById('tab-' + t);
+        if (panel) panel.hidden = t !== tab;
+        if (btn) {
+          btn.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+          btn.className = t === tab
+            ? 'insp-btn pb-2 border-b-2 border-primary text-on-surface font-body text-label-lg'
+            : 'insp-btn pb-2 border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-body text-label-lg';
+        }
+      });
+    }
+
+    let matchNotes = [
+      { id: 1, eventKey: '06:14 Kill', text: 'Held 4th shot until Caitlyn E was on cooldown; Nautilus flash-hook secured First Blood.' },
+      { id: 2, eventKey: '12:30 Death', text: 'Overextended without tri-bush ward; Master Yi ganked from behind turret.' },
+      { id: 3, eventKey: '27:40 Death', text: 'Face-checked red buff without blue trinket; wait for Nautilus to clear first.' }
+    ];
+    try {
+      const saved = localStorage.getItem('pulselol_match_notes_jhin');
+      if (saved) matchNotes = JSON.parse(saved);
+    } catch (_) {}
+
+    function saveMatchNotes() {
+      try { localStorage.setItem('pulselol_match_notes_jhin', JSON.stringify(matchNotes)); } catch (_) {}
+    }
+
+    function attachNoteToCurrentEvent() {
+      const time = document.getElementById('scrubber-time').textContent.split('/')[0].trim();
+      const sel = document.getElementById('note-event-select');
+      const match = Array.from(sel.options).find(o => o.value.startsWith(time));
+      if (match) sel.value = match.value;
+      switchInspector('notes');
+      document.getElementById('match-note-input').focus();
+    }
+
+    function addMatchNote(e) {
+      e.preventDefault();
+      const input = document.getElementById('match-note-input');
+      const text = input.value.trim();
+      if (!text) return;
+      const eventKey = document.getElementById('note-event-select').value;
+      matchNotes.unshift({ id: Date.now(), eventKey, text });
+      input.value = '';
+      saveMatchNotes();
+      renderMatchNotes();
+      showToast('Attached note to ' + eventKey);
+    }
+
+    function deleteMatchNote(id) {
+      matchNotes = matchNotes.filter(n => n.id !== id);
+      saveMatchNotes();
+      renderMatchNotes();
+    }
+
+    function renderMatchNotes() {
+      const list = document.getElementById('match-notes-list');
+      if (!list) return;
+      if (matchNotes.length === 0) {
+        list.innerHTML = '<p class="text-body-sm text-on-surface-variant py-4 text-center">No notes for this match yet.</p>';
+        return;
+      }
+      list.innerHTML = matchNotes.map(n => {
+        const isKill = n.eventKey.includes('Kill');
+        const isDeath = n.eventKey.includes('Death');
+        const badgeClass = isKill
+          ? 'bg-secondary-container text-on-secondary-container border-secondary'
+          : isDeath
+            ? 'bg-error-container text-on-error-container border-error'
+            : 'bg-surface-container-high text-on-surface-variant border-outline-variant';
+        return `
+          <div class="p-2.5 rounded bg-surface-container-low border border-outline-variant flex flex-col gap-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-1.5 py-0.5 rounded-sm border font-mono text-mono-sm ${badgeClass}">${n.eventKey}</span>
+              <button type="button" onclick="deleteMatchNote(${n.id})" aria-label="Delete note" class="text-on-surface-variant hover:text-error transition-colors">
+                <span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+              </button>
+            </div>
+            <p class="font-body text-body-sm text-on-surface text-pretty">${n.text}</p>
+          </div>
+        `;
+      }).join('');
+    }
+    renderMatchNotes();
+
+    function showToast(msg) {
+      const t = document.getElementById('replay-toast');
+      document.getElementById('replay-toast-text').textContent = msg;
+      t.hidden = false;
+      setTimeout(() => { t.hidden = true; }, 2800);
+    }
+    function quickDiscordSend() {
+      showToast('Match summary & patched highlight posted to #duo-queue-clips');
+    }
+
+    (function initSidebarSnow() {
+      const canvas = document.getElementById('sidebar-snow-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      const flakes = Array.from({ length: 48 }, (_, i) => ({
+        x: ((i * 37) % w) + Math.random() * 8,
+        y: Math.random() * h,
+        r: 0.65 + Math.random() * 1.25,
+        vy: 0.28 + Math.random() * 0.45,
+        vx: (Math.random() - 0.5) * 0.14,
+        alpha: 0.25 + Math.random() * 0.65,
+        sway: 0.18 + Math.random() * 0.25,
+        phase: Math.random() * Math.PI * 2
+      }));
+      let t = 0;
+      function drawFrame(advance) {
+        ctx.clearRect(0, 0, w, h);
+        for (const f of flakes) {
+          if (advance) {
+            f.y += f.vy;
+            f.x += f.vx + Math.sin(t * 0.018 + f.phase) * f.sway;
+            if (f.y > h + 2) { f.y = -2; f.x = Math.random() * w; }
+            if (f.x < -2) f.x = w + 2;
+            if (f.x > w + 2) f.x = -2;
+          }
+          const topFade = Math.min(1, Math.max(0, f.y / 38));
+          const bottomFade = f.y > h - 22 ? Math.max(0, (h - f.y) / 22) : 1;
+          ctx.fillStyle = `rgba(241, 245, 249, ${(f.alpha * topFade * bottomFade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        t++;
+      }
+      drawFrame(false);
+      function tick() {
+        drawFrame(true);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,564 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leagutility — Clip Editor &amp; Discord Share</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="26d16688440a65b6===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#6366F1',
+        'on-primary': '#070707',
+        'primary-container': '#818CF8',
+        'on-primary-container': '#0B0D14',
+        'primary-tint': '#1D2238',
+        'on-primary-tint': '#C7D2FE',
+        'secondary': '#4ADE80',
+        'on-secondary': '#052E16',
+        'secondary-container': '#0F291E',
+        'on-secondary-container': '#86EFAC',
+        'tertiary': '#F5C451',
+        'on-tertiary': '#271C04',
+        'tertiary-container': '#2B220B',
+        'on-tertiary-container': '#FDE68A',
+        'error': '#F87171',
+        'on-error': '#1F0B0D',
+        'error-container': '#2D1418',
+        'on-error-container': '#FCA5A5',
+        'background': '#0F121B',
+        'on-background': '#F1F5F9',
+        'surface': '#0F121B',
+        'surface-dim': '#090B11',
+        'surface-bright': '#23293B',
+        'surface-container-lowest': '#141824',
+        'surface-container-low': '#191E2D',
+        'surface-container': '#1E2436',
+        'surface-container-high': '#23293B',
+        'surface-container-highest': '#2A3147',
+        'on-surface': '#F1F5F9',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#64748B',
+        'outline-variant': '#262D40',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#141824',
+        'discord': '#5865F2',
+        'on-discord': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; } .snow-card-frost { background-image: radial-gradient(ellipse 95% 55% at 50% 0%, rgba(248, 250, 252, 0.25) 0%, rgba(226, 232, 240, 0.08) 55%, transparent 100%), radial-gradient(circle at 8% 96%, rgba(241, 245, 249, 0.20) 0%, transparent 48%), radial-gradient(circle at 92% 96%, rgba(241, 245, 249, 0.18) 0%, transparent 45%); box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.48), inset 0 14px 24px -10px rgba(248, 250, 252, 0.34), inset 0 -12px 20px -14px rgba(226, 232, 240, 0.22); }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-screen flex">
+    <!-- Left App Sidebar -->
+    <aside class="relative overflow-hidden w-60 shrink-0 min-h-screen bg-surface-container-lowest border-r border-outline-variant flex flex-col justify-between p-gutter-md">
+      <div class="flex flex-col gap-gutter-lg">
+        <!-- Brand -->
+        <div class="flex items-center justify-between gap-2 px-2">
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2 text-on-surface">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-primary text-on-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">bolt</span>
+            </span>
+            <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Leagutility</span>
+          </a>
+          <span class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">LOCAL</span>
+        </div>
+
+        <!-- Library Nav -->
+        <nav aria-label="Library sections" class="flex flex-col gap-1">
+          <span data-design-text-token="label-sm" class="px-2 pb-1 font-body text-label-sm text-on-surface-variant">LIBRARY</span>
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">sports_esports</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Games</span>
+          </a>
+          <a href="../match-replay/MatchReplay.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">analytics</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Match Replay</span>
+          </a>
+          <a href="../clip-editor/ClipEditor.html" aria-current="page" class="flex items-center gap-2.5 px-2.5 py-2 rounded bg-primary-tint text-on-primary-tint">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_cut</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Clips &amp; Discord</span>
+          </a>
+          <a href="../account-dashboard/AccountDashboard.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Account &amp; Builds</span>
+          </a>
+          <a href="../settings/Settings.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Settings</span>
+          </a>
+        </nav>
+
+        <!-- System & Storage -->
+        <div class="flex flex-col gap-3 px-2 pt-2 border-t border-outline-variant">
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">STORAGE</span>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-body-sm">
+              <span class="text-on-surface">Local NVMe</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">173 MB</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div class="w-1/4 h-full rounded-full bg-primary"></div>
+            </div>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">4.2 GB / 500 GB</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5 pt-2">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">VODS</span>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Recorded</span>
+              <span class="font-mono text-mono-sm text-on-surface tabular-nums">24</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Discord Sent</span>
+              <span class="font-mono text-mono-sm text-on-primary-tint tabular-nums">12</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Live Recorder Status with Animated Snow -->
+      <div class="relative flex flex-col gap-2 pt-gutter-md border-t border-outline-variant">
+        <!-- Animated Falling Snow Canvas -->
+        <canvas id="sidebar-snow-canvas" width="208" height="176" class="pointer-events-none absolute -top-36 left-0 w-full h-44" aria-hidden="true"></canvas>
+
+        <div class="relative p-2.5 rounded bg-surface-container-low border border-outline-variant snow-card-frost flex items-center justify-between gap-2">
+          <!-- Lush multi-layered snowbank cap resting on top edge of the card -->
+          <svg viewBox="0 0 208 20" preserveAspectRatio="none" class="pointer-events-none absolute -top-3 left-0 w-full h-5" aria-hidden="true">
+            <defs>
+              <linearGradient id="snowGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"></stop>
+                <stop offset="65%" stop-color="#E2E8F0" stop-opacity="0.88"></stop>
+                <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.0"></stop>
+              </linearGradient>
+              <filter id="snowGlow" x="-10%" y="-30%" width="120%" height="160%">
+                <feGaussianBlur stdDeviation="1.4"></feGaussianBlur>
+              </filter>
+            </defs>
+            <path d="M0,15 C10,5 24,3 42,8 C58,12 72,5 94,9 C114,12 132,4 156,7 C174,9 192,4 208,14 L208,18 L0,18 Z" fill="#FFFFFF" fill-opacity="0.45" filter="url(#snowGlow)"></path>
+            <path d="M2,13 C12,5 26,4 44,8 C60,11 76,6 96,9 C116,12 134,5 156,8 C174,10 192,5 206,13 L206,16 L2,16 Z" fill="url(#snowGrad)"></path>
+          </svg>
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-secondary"></span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface">Manual Record</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-primary-tint">Ready to capture</span>
+            </div>
+          </div>
+          <span class="px-1.5 py-0.5 rounded-sm bg-surface-container-high font-mono text-mono-sm text-on-surface">F8</span>
+        </div>
+        <div class="px-2 flex items-center justify-between font-mono text-mono-sm text-on-surface-variant tabular-nums">
+          <span>16 MB RAM</span>
+          <span>391 FPS</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Clip Editor + Discord Webhook Studio -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <main class="flex-1 w-full px-gutter-lg py-gutter-lg pb-24 flex flex-col gap-gutter-lg">
+      <!-- Contextual Subheader -->
+      <div class="flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <a href="../match-replay/MatchReplay.html" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_back</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Match Replay</span>
+          </a>
+          <div class="flex flex-col">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Clip Editor · Baron Quadra Kill</h1>
+            <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Jhin · 18:34 to 18:56 (00:22) · 1080p 60fps</p>
+          </div>
+        </div>
+
+        <button type="button" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-title-md" aria-hidden="true">download</span>
+          <span data-design-text-token="label-lg" class="font-body text-label-lg">Save Local MP4</span>
+        </button>
+      </div>
+
+      <!-- Two-Column Studio Split -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+        <!-- Left 8 cols: Preview & Frame-Accurate Trimmer -->
+        <section class="lg:col-span-8 flex flex-col gap-gutter-md">
+          <article class="rounded bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
+            <div class="relative bg-surface-dim">
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrBRCDQNNv3YkF__IEHhxJQmYXCwwa9F9hIpoRmk0EppQjyXkrUxvjncOJR6aHrwgJ2poQoRQyrZZkLKQGo8ivYq50Ke8MsnGOYvbprdHQRYdS9QXE0tohrZiPiJFkpRt8z8k0JnBYpaqoe2UZow4djpx6RacdEZRo1A95auEJvzYpVZ63WrAZ73W4i9VNyqUfWgjKsNYheX8H5DipEPvwRiUrEIepQtWbBbt4lYeAp-2z07MIA3zeaMiQ" alt="Clip preview of Jhin Baron Quadra Kill" class="w-full h-96 object-cover" data-stitch-original-src="a29f8455699ae8de===../../images/lol_quadra_clip.jpg">
+              <div class="absolute bottom-3 left-3 px-2.5 py-1 rounded-sm bg-surface-dim text-on-surface border border-outline-variant font-mono text-mono-sm tabular-nums">
+                IN 18:34 · OUT 18:56 · 00:22
+              </div>
+            </div>
+
+            <!-- Trimmer Controls & Marked Match Events -->
+            <div class="p-gutter-md flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <button type="button" aria-label="Play clip loop" class="inline-flex items-center justify-center w-9 h-9 rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+                    <span class="material-symbols-outlined text-headline-md" aria-hidden="true">play_arrow</span>
+                  </button>
+                  <span id="clip-scrubber-time" data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">18:42 / 34:18</span>
+                  <span id="clip-active-event" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant">Baron + F8 Quadra</span>
+                </div>
+                <span id="trim-window-label" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Selected 22.0s</span>
+              </div>
+
+              <!-- Trim Track with Kill, Death & Objective Icon Markers -->
+              <div class="relative h-14 rounded bg-surface-container-low border border-outline-variant flex items-center px-3" aria-label="Match timeline with kill, death, and objective markers">
+                <div class="w-full h-6 rounded-sm bg-surface-container relative">
+                  <div class="absolute left-1/4 right-1/4 top-0 bottom-0 bg-primary-tint border-x-2 border-primary pointer-events-none"></div>
+                  <!-- Marked Event Icon Markers along full match timeline -->
+                  <button type="button" data-cat="grubs" data-label="05:40 Grubs" title="05:40 Grubs" onclick="jumpToClipEvent(&#39;05:40&#39;, &#39;Voidgrubs Secured (3/3)&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 14%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">bug_report</span>
+                  </button>
+                  <button type="button" data-cat="kills" data-label="06:14 Kill" title="06:14 Kill" onclick="jumpToClipEvent(&#39;06:14&#39;, &#39;First Blood Kill vs Caitlyn&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-secondary border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 20%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">swords</span>
+                  </button>
+                  <button type="button" data-cat="dragon" data-label="10:12 Dragon" title="10:12 Dragon" onclick="jumpToClipEvent(&#39;10:12&#39;, &#39;Infernal Dragon Secured&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 30%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">local_fire_department</span>
+                  </button>
+                  <button type="button" data-cat="deaths" data-label="12:30 Death" title="12:30 Death" onclick="jumpToClipEvent(&#39;12:30&#39;, &#39;Bot Gank Death (Master Yi)&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-error border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 37%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">skull</span>
+                  </button>
+                  <button type="button" data-cat="herald" data-label="14:55 Herald" title="14:55 Rift Herald" onclick="jumpToClipEvent(&#39;14:55&#39;, &#39;Rift Herald Secured&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 44%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">flag</span>
+                  </button>
+                  <button type="button" data-cat="baron" data-label="18:42 Baron" title="18:42 Baron" onclick="jumpToClipEvent(&#39;18:42&#39;, &#39;Baron + F8 Quadra&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-primary-tint text-on-primary-tint border border-primary flex items-center justify-center hover:scale-110 transition-all" style="left: 54%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">trophy</span>
+                  </button>
+                  <button type="button" data-cat="kills" data-label="21:10 Kill" title="21:10 Kill" onclick="jumpToClipEvent(&#39;21:10&#39;, &#39;Double Kill Mid&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-secondary border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 62%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">swords</span>
+                  </button>
+                  <button type="button" data-cat="dragon" data-label="24:15 Dragon" title="24:15 Dragon" onclick="jumpToClipEvent(&#39;24:15&#39;, &#39;Infernal Soul Claimed&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant flex items-center justify-center hover:text-on-surface hover:scale-110 transition-all" style="left: 71%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">local_fire_department</span>
+                  </button>
+                  <button type="button" data-cat="deaths" data-label="27:40 Death" title="27:40 Death" onclick="jumpToClipEvent(&#39;27:40&#39;, &#39;Caught at Red Buff&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high text-error border border-outline-variant flex items-center justify-center hover:scale-110 transition-all" style="left: 81%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">skull</span>
+                  </button>
+                  <button type="button" data-cat="baron" data-label="31:08 Baron" title="31:08 Baron" onclick="jumpToClipEvent(&#39;31:08&#39;, &#39;Baron Power Play + Ace&#39;)" class="tl-marker absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-primary-tint text-on-primary-tint border border-primary flex items-center justify-center hover:scale-110 transition-all" style="left: 91%">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">trophy</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Multi-Choice Highlight Stitcher -->
+            <div class="px-gutter-md py-3 bg-surface-container-low border-t border-outline-variant flex flex-col gap-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Select event types to stitch into a highlight">
+                  <button type="button" id="filter-kills" onclick="toggleCategory(&#39;kills&#39;)" aria-pressed="true" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-high text-on-surface border border-primary font-mono text-mono-sm transition-colors">
+                    <span class="material-symbols-outlined text-body-sm text-secondary" aria-hidden="true">swords</span>
+                    <span>Kills (2)</span>
+                  </button>
+                  <button type="button" id="filter-deaths" onclick="toggleCategory(&#39;deaths&#39;)" aria-pressed="false" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface transition-colors">
+                    <span class="material-symbols-outlined text-body-sm text-error" aria-hidden="true">skull</span>
+                    <span>Deaths (2)</span>
+                  </button>
+                  <button type="button" id="filter-baron" onclick="toggleCategory(&#39;baron&#39;)" aria-pressed="true" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-high text-on-surface border border-primary font-mono text-mono-sm transition-colors">
+                    <span class="material-symbols-outlined text-body-sm text-on-primary-tint" aria-hidden="true">trophy</span>
+                    <span>Baron (2)</span>
+                  </button>
+                  <button type="button" id="filter-dragon" onclick="toggleCategory(&#39;dragon&#39;)" aria-pressed="false" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface transition-colors">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">local_fire_department</span>
+                    <span>Dragon (2)</span>
+                  </button>
+                  <button type="button" id="filter-grubs" onclick="toggleCategory(&#39;grubs&#39;)" aria-pressed="false" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface transition-colors">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">bug_report</span>
+                    <span>Grubs (1)</span>
+                  </button>
+                  <button type="button" id="filter-herald" onclick="toggleCategory(&#39;herald&#39;)" aria-pressed="false" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface transition-colors">
+                    <span class="material-symbols-outlined text-body-sm" aria-hidden="true">flag</span>
+                    <span>Rift Herald (1)</span>
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-2.5 shrink-0">
+                  <span id="stitch-summary" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">4 clips · ~0:48</span>
+                  <button type="button" onclick="createHighlight()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+                    <span class="material-symbols-outlined text-title-md" aria-hidden="true">movie_edit</span>
+                    <span data-design-text-token="label-lg" class="font-body text-label-lg">Create Highlight</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Stitched Highlight Output Strip -->
+              <div id="stitched-reel" hidden class="p-2.5 rounded bg-surface-container-lowest border border-outline-variant flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-mono text-mono-sm text-on-primary-tint">Patched Reel</span>
+                  <span id="stitched-segments" class="font-mono text-mono-sm text-on-surface tabular-nums">06:14 Kill → 18:42 Baron → 21:10 Kill → 31:08 Baron</span>
+                </div>
+                <span id="stitched-duration" class="font-mono text-mono-sm text-secondary tabular-nums">00:48 ready</span>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- Right 4 cols: Discord Webhook Publisher -->
+        <aside class="lg:col-span-4 bg-surface-container-lowest border border-outline-variant rounded p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-2">
+            <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Discord Webhook</h2>
+            <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" class="inline-flex items-center px-2 py-0.5 rounded-sm bg-secondary-container text-on-secondary-container">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm">Connected</span>
+            </span>
+          </div>
+
+          <!-- Target Channel -->
+          <div class="flex flex-col gap-1.5">
+            <span data-design-text-token="label-lg" class="font-body text-label-lg text-on-surface">Webhook target</span>
+            <select id="webhook-channel" onchange="updatePreview()" class="w-full px-3 py-2 rounded bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none">
+              <option value="#duo-queue-clips">#duo-queue-clips (Personal)</option>
+              <option value="#pentakills-hall">#pentakills-hall (Clash Team)</option>
+              <option value="#vod-review">#vod-review (Coach)</option>
+            </select>
+          </div>
+
+          <!-- Clip Title -->
+          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-1.5">
+            <span data-design-text-token="label-lg" class="font-body text-label-lg text-on-surface">Clip title</span>
+            <input id="clip-title-input" type="text" value="Jhin 4th shot Quadra at Baron" oninput="updatePreview()" class="w-full px-3 py-2 rounded bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none">
+          </label>
+
+          <!-- Compression Size Preset -->
+          <div class="flex flex-col gap-1.5">
+            <span data-design-text-token="label-lg" class="font-body text-label-lg text-on-surface">Discord file size target</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" id="preset-10" onclick="selectPreset(10)" class="px-3 py-2 rounded bg-primary-tint border border-primary text-on-primary-tint font-mono text-mono-sm tabular-nums">
+                &lt;10 MB (Free)
+              </button>
+              <button type="button" id="preset-25" onclick="selectPreset(25)" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant text-on-surface-variant font-mono text-mono-sm tabular-nums">
+                &lt;25 MB (60fps)
+              </button>
+            </div>
+          </div>
+
+          <!-- Live Discord Embed Preview -->
+          <div class="p-3 rounded bg-surface-container-low border border-outline-variant flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">Embed preview</span>
+              <span id="preview-channel" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-primary-tint">#duo-queue-clips</span>
+            </div>
+            <p id="preview-title" data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Jhin 4th shot Quadra at Baron</p>
+            <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">Jhin · 14/2/9 · Ranked Solo · 9.4 MB MP4</p>
+          </div>
+
+          <!-- Primary Discord Send -->
+          <button type="button" onclick="sendWebhook()" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-discord text-on-discord hover:opacity-90 transition-opacity duration-state-change focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-discord">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Send to Discord</span>
+          </button>
+        </aside>
+      </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="clip-toast" hidden class="fixed bottom-6 right-6 z-40 px-4 py-3 rounded bg-surface-container-high text-on-surface border border-outline-variant flex items-center gap-3">
+    <span class="material-symbols-outlined text-secondary text-headline-md" aria-hidden="true">check_circle</span>
+    <span id="clip-toast-msg" data-design-text-token="body-md" class="font-body text-body-md">Clip uploaded to #duo-queue-clips</span>
+  </div>
+
+  <script>
+    function jumpToClipEvent(time, label) {
+      document.getElementById('clip-scrubber-time').textContent = time + ' / 34:18';
+      document.getElementById('clip-active-event').textContent = label;
+    }
+
+    const selectedCategories = new Set(['kills', 'baron']);
+    const categoryNames = {
+      kills: 'Kills',
+      deaths: 'Deaths',
+      baron: 'Baron',
+      dragon: 'Dragon',
+      grubs: 'Grubs',
+      herald: 'Rift Herald'
+    };
+    const categoryActiveClass = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-high text-on-surface border border-primary font-mono text-mono-sm transition-colors';
+    const categoryInactiveClass = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface transition-colors';
+
+    function toggleCategory(cat) {
+      if (selectedCategories.has(cat)) {
+        selectedCategories.delete(cat);
+      } else {
+        selectedCategories.add(cat);
+      }
+      const btn = document.getElementById('filter-' + cat);
+      const isOn = selectedCategories.has(cat);
+      btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+      btn.className = isOn ? categoryActiveClass : categoryInactiveClass;
+
+      let count = 0;
+      document.querySelectorAll('.tl-marker').forEach(marker => {
+        const isSelected = selectedCategories.has(marker.dataset.cat);
+        const match = selectedCategories.size === 0 || isSelected;
+        marker.classList.toggle('opacity-25', !match);
+        if (isSelected) count++;
+      });
+
+      const totalSec = count * 12;
+      const mins = Math.floor(totalSec / 60);
+      const secs = String(totalSec % 60).padStart(2, '0');
+      document.getElementById('stitch-summary').textContent = count === 0
+        ? 'Select 1+ types'
+        : count + (count === 1 ? ' clip' : ' clips') + ' · ~' + mins + ':' + secs;
+    }
+
+    function createHighlight() {
+      const markers = Array.from(document.querySelectorAll('.tl-marker'))
+        .filter(m => selectedCategories.has(m.dataset.cat));
+      if (markers.length === 0) {
+        showClipToast('Select at least one event type (Kills, Deaths, Baron, Dragon, Grubs, or Herald).');
+        return;
+      }
+      const segments = markers.map(m => m.dataset.label).join(' → ');
+      const totalSec = markers.length * 12;
+      const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const secs = String(totalSec % 60).padStart(2, '0');
+      const dur = mins + ':' + secs;
+
+      document.getElementById('stitched-segments').textContent = segments;
+      document.getElementById('stitched-duration').textContent = dur + ' ready';
+      document.getElementById('stitched-reel').hidden = false;
+      document.getElementById('trim-window-label').textContent = 'Stitched ' + markers.length + ' clips (' + dur + ')';
+
+      const labels = Array.from(selectedCategories).map(c => categoryNames[c]).join(' + ');
+      const autoTitle = 'Jhin · ' + labels + ' Highlight (' + dur + ')';
+      document.getElementById('clip-title-input').value = autoTitle;
+      updatePreview();
+      showClipToast('Patched ' + markers.length + ' selected ' + (markers.length === 1 ? 'clip' : 'clips') + ' into highlight reel.');
+    }
+
+    function updatePreview() {
+      const title = document.getElementById('clip-title-input').value || 'Untitled clip';
+      const ch = document.getElementById('webhook-channel').value;
+      document.getElementById('preview-title').textContent = title;
+      document.getElementById('preview-channel').textContent = ch;
+    }
+    function selectPreset(mb) {
+      const b10 = document.getElementById('preset-10');
+      const b25 = document.getElementById('preset-25');
+      b10.className = mb === 10
+        ? 'px-3 py-2 rounded bg-primary-tint border border-primary text-on-primary-tint font-mono text-mono-sm tabular-nums'
+        : 'px-3 py-2 rounded bg-surface-container-low border border-outline-variant text-on-surface-variant font-mono text-mono-sm tabular-nums';
+      b25.className = mb === 25
+        ? 'px-3 py-2 rounded bg-primary-tint border border-primary text-on-primary-tint font-mono text-mono-sm tabular-nums'
+        : 'px-3 py-2 rounded bg-surface-container-low border border-outline-variant text-on-surface-variant font-mono text-mono-sm tabular-nums';
+    }
+    function showClipToast(msg) {
+      document.getElementById('clip-toast-msg').textContent = msg;
+      const t = document.getElementById('clip-toast');
+      t.hidden = false;
+      setTimeout(() => { t.hidden = true; }, 2800);
+    }
+    function sendWebhook() {
+      const ch = document.getElementById('webhook-channel').value;
+      showClipToast('Clip uploaded to ' + ch);
+    }
+
+    (function initSidebarSnow() {
+      const canvas = document.getElementById('sidebar-snow-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      const flakes = Array.from({ length: 48 }, (_, i) => ({
+        x: ((i * 37) % w) + Math.random() * 8,
+        y: Math.random() * h,
+        r: 0.65 + Math.random() * 1.25,
+        vy: 0.28 + Math.random() * 0.45,
+        vx: (Math.random() - 0.5) * 0.14,
+        alpha: 0.25 + Math.random() * 0.65,
+        sway: 0.18 + Math.random() * 0.25,
+        phase: Math.random() * Math.PI * 2
+      }));
+      let t = 0;
+      function drawFrame(advance) {
+        ctx.clearRect(0, 0, w, h);
+        for (const f of flakes) {
+          if (advance) {
+            f.y += f.vy;
+            f.x += f.vx + Math.sin(t * 0.018 + f.phase) * f.sway;
+            if (f.y > h + 2) { f.y = -2; f.x = Math.random() * w; }
+            if (f.x < -2) f.x = w + 2;
+            if (f.x > w + 2) f.x = -2;
+          }
+          const topFade = Math.min(1, Math.max(0, f.y / 38));
+          const bottomFade = f.y > h - 22 ? Math.max(0, (h - f.y) / 22) : 1;
+          ctx.fillStyle = `rgba(241, 245, 249, ${(f.alpha * topFade * bottomFade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        t++;
+      }
+      drawFrame(false);
+      function tick() {
+        drawFrame(true);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })();
+  </script>
+
+
+</body></html>

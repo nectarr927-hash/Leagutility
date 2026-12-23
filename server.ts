@@ -1,0 +1,526 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ObsRecorderBridge } from './server/recorder/obsBridge';
+import { RiotApiError } from './server/riot/riotApiClient';
+import { RiotMatchWorker } from './server/riot/worker';
+import type { RiotLookupRequest } from './src/shared/riotTypes';
+
+const PORT = Number(process.env.PORT || 3000);
+const isProd = process.env.NODE_ENV === 'production';
+
+const obsBridge = new ObsRecorderBridge();
+
+const worker = new RiotMatchWorker({
+  onGameStart: (riotId) => {
+    if (!obsBridge.isAutoRecordEnabled()) return;
+    console.log(
+      `[leagutility] League game detected${riotId ? ` for ${riotId.full}` : ''}. Attempting OBS auto-record...`
+    );
+    void obsBridge.startRecording().then((res) => {
+      if (res.ok) {
+        console.log('[leagutility] OBS auto-recording started.');
+      } else {
+        console.log(`[leagutility] OBS auto-record skipped: ${res.error}`);
+      }
+    });
+  },
+  onGameEnd: () => {
+    if (!obsBridge.isRecording()) return;
+    console.log('[leagutility] League game ended. Stopping OBS auto-recording...');
+    void obsBridge.stopRecording().then((res) => {
+      if (res.ok) {
+        console.log(
+          `[leagutility] OBS auto-recording stopped.${res.outputPath ? ` Saved: ${res.outputPath}` : ''}`
+        );
+      }
+    });
+  },
+});
+
+if (process.env.RIOT_WORKER_ENABLED !== 'false') {
+  worker.start();
+}
+
+function parseLookupInput(body: RiotLookupRequest): { gameName: string; tagLine: string } | null {
+  if (typeof body.gameName === 'string' && typeof body.tagLine === 'string') {
+    const g = body.gameName.trim();
+    const t = body.tagLine.trim();
+    if (g && t) return { gameName: g, tagLine: t };
+  }
+  if (typeof body.riotId === 'string') {
+    const raw = body.riotId.trim();
+    const idx = raw.lastIndexOf('#');
+    if (idx > 0 && idx < raw.length - 1) {
+      const g = raw.slice(0, idx).trim();
+      const t = raw.slice(idx + 1).trim();
+      if (g && t) return { gameName: g, tagLine: t };
+    }
+  }
+  return null;
+}
+
+const ALLOWED_DISCORD_HOSTS = new Set(['discord.com', 'discordapp.com', 'canary.discord.com', 'ptb.discord.com']);
+
+function validateDiscordWebhookUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (!ALLOWED_DISCORD_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    if (!parsed.pathname.startsWith('/api/webhooks/')) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function resolveDistDir(): string {
+  if (process.env.LEAGUTILITY_DIST_DIR) {
+    return path.resolve(process.env.LEAGUTILITY_DIST_DIR);
+  }
+  return path.resolve(process.cwd(), 'dist');
+}
+
+const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov']);
+
+function isLoopbackRequest(req: Request): boolean {
+  const addr = (req.socket.remoteAddress || '').toLowerCase();
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+let configuredObsOutputDir = (process.env.OBS_OUTPUT_DIR || '').trim();
+
+function resolveObsOutputDir(override?: unknown): string {
+  const raw = typeof override === 'string' && override.trim() ? override.trim() : configuredObsOutputDir;
+  if (raw) return path.resolve(raw);
+  const videosLeag = path.join(os.homedir(), 'Videos', 'Leagutility');
+  if (fs.existsSync(videosLeag)) return path.resolve(videosLeag);
+  return path.resolve(path.join(os.homedir(), 'Videos'));
+}
+
+function getVideoMime(ext: string): string {
+  switch (ext.toLowerCase()) {
+    case '.webm':
+      return 'video/webm';
+    case '.mkv':
+      return 'video/x-matroska';
+    case '.mov':
+      return 'video/quicktime';
+    default:
+      return 'video/mp4';
+  }
+}
+
+function persistRiotApiKeyToEnv(apiKey: string): void {
+  const envPath = path.resolve(process.cwd(), '.env');
+  let lines: string[] = [];
+  if (fs.existsSync(envPath)) {
+    lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  }
+  let replaced = false;
+  const nextLines = lines.map((line) => {
+    if (/^\s*RIOT_API_KEY\s*=/.test(line)) {
+      replaced = true;
+      return `RIOT_API_KEY="${apiKey}"`;
+    }
+    return line;
+  });
+  if (!replaced) {
+    nextLines.push(`RIOT_API_KEY="${apiKey}"`);
+  }
+  const output = nextLines.filter((l, i, arr) => i < arr.length - 1 || l !== '').join('\n') + '\n';
+  fs.writeFileSync(envPath, output, { encoding: 'utf8', mode: 0o600 });
+}
+
+async function createServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '64kb' }));
+
+  // Riot live worker status
+  app.get('/api/worker/status', (_req: Request, res: Response) => {
+    res.json(worker.getStatus());
+  });
+
+  // Start or stop localhost polling worker
+  app.post('/api/worker/toggle', (req: Request, res: Response) => {
+    const desired =
+      typeof req.body?.enabled === 'boolean' ? req.body.enabled : !worker.getStatus().running;
+    if (desired) {
+      worker.start();
+    } else {
+      worker.stop();
+    }
+    res.json(worker.getStatus());
+  });
+
+  // Local OBS WebSocket readiness & recording state probe
+  app.get('/api/recorder/status', async (_req: Request, res: Response) => {
+    const status = await obsBridge.getStatus();
+    res.json(status);
+  });
+
+  // Toggle automatic recording on League game start
+  app.post('/api/recorder/auto-record', async (req: Request, res: Response) => {
+    const enabled =
+      typeof req.body?.enabled === 'boolean'
+        ? req.body.enabled
+        : !obsBridge.isAutoRecordEnabled();
+    obsBridge.setAutoRecord(enabled);
+    const status = await obsBridge.getStatus();
+    res.json(status);
+  });
+
+  // Trigger local OBS WebSocket recording start
+  app.post('/api/recorder/start', async (_req: Request, res: Response) => {
+    const result = await obsBridge.startRecording();
+    if (!result.ok) {
+      res.status(409).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, status: await obsBridge.getStatus() });
+  });
+
+  // Trigger local OBS WebSocket recording stop
+  app.post('/api/recorder/stop', async (_req: Request, res: Response) => {
+    const result = await obsBridge.stopRecording();
+    if (!result.ok) {
+      res.status(409).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, outputPath: result.outputPath, status: await obsBridge.getStatus() });
+  });
+
+  // Desktop capability & configuration snapshot
+  app.get('/api/config/desktop', (req: Request, res: Response) => {
+    res.json({
+      apiKeyConfigured: worker.getStatus().apiKeyConfigured,
+      canWriteApiKey: isLoopbackRequest(req),
+      obsOutputDir: resolveObsOutputDir(),
+      isTauri: false,
+      autostartEnabled: false,
+      globalHotkeysEnabled: true,
+    });
+  });
+
+  // In-app Riot API key setup (strictly loopback-only, never echoes key back)
+  app.post('/api/config/riot-key', (req: Request, res: Response) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({
+        error: 'Riot API keys can only be saved directly on the local desktop app.',
+        code: 'LOOPBACK_ONLY',
+      });
+      return;
+    }
+    const rawKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const cleaned = rawKey.replace(/^['"]|['"]$/g, '').trim();
+    if (!cleaned || cleaned.length < 10 || cleaned.length > 256 || /[\s\r\n"'`]/.test(cleaned)) {
+      res.status(400).json({
+        error: 'Enter a valid Riot API key (no spaces or quotes).',
+        code: 'INVALID_API_KEY',
+      });
+      return;
+    }
+    try {
+      process.env.RIOT_API_KEY = cleaned;
+      persistRiotApiKeyToEnv(cleaned);
+      res.json({ ok: true, apiKeyConfigured: true });
+    } catch {
+      res.status(500).json({
+        error: 'Could not save the Riot API key to your local .env file.',
+        code: 'KEY_SAVE_FAILED',
+      });
+    }
+  });
+
+  // Update desktop preferences (OBS output folder)
+  app.post('/api/desktop/settings', (req: Request, res: Response) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: 'Desktop settings are local-only.', code: 'LOOPBACK_ONLY' });
+      return;
+    }
+    if (typeof req.body?.obsOutputDir === 'string') {
+      configuredObsOutputDir = req.body.obsOutputDir.trim();
+    }
+    res.json({
+      apiKeyConfigured: worker.getStatus().apiKeyConfigured,
+      canWriteApiKey: true,
+      obsOutputDir: resolveObsOutputDir(),
+      isTauri: false,
+      autostartEnabled: false,
+      globalHotkeysEnabled: Boolean(req.body?.globalHotkeysEnabled ?? true),
+    });
+  });
+
+  // Global hotkey event queue (populated natively in Tauri Rust core)
+  app.get('/api/desktop/events', (_req: Request, res: Response) => {
+    res.json({ events: [] });
+  });
+
+  // Auto-updater status (active natively in signed Tauri v2 Windows releases)
+  const webUpdaterStatus = {
+    currentVersion: '1.0.0',
+    configured: false,
+    status: 'unsupported',
+    availableVersion: null,
+    notes: null,
+    downloadedBytes: 0,
+    totalBytes: null,
+    error: null,
+  };
+
+  app.get('/api/updater/status', (_req: Request, res: Response) => {
+    res.json(webUpdaterStatus);
+  });
+
+  app.post('/api/updater/check', (_req: Request, res: Response) => {
+    res.json(webUpdaterStatus);
+  });
+
+  app.post('/api/updater/install', (_req: Request, res: Response) => {
+    res.status(400).json({
+      error: 'Automatic updates run inside the signed Windows desktop app.',
+      code: 'UPDATER_UNSUPPORTED',
+    });
+  });
+
+  // List video recordings inside the configured OBS output folder (loopback-only)
+  app.get('/api/recorder/obs-files', (req: Request, res: Response) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({
+        error: 'OBS folder scanning is only available on the local desktop app.',
+        code: 'LOOPBACK_ONLY',
+      });
+      return;
+    }
+    const baseDir = resolveObsOutputDir(req.query.dir);
+    if (!fs.existsSync(baseDir)) {
+      res.json({ dir: baseDir, exists: false, files: [] });
+      return;
+    }
+    try {
+      const entries = fs.readdirSync(baseDir, { withFileTypes: true });
+      const files = entries
+        .filter((e) => e.isFile() && VIDEO_EXTS.has(path.extname(e.name).toLowerCase()))
+        .map((e) => {
+          const full = path.join(baseDir, e.name);
+          const stat = fs.statSync(full);
+          return {
+            name: e.name,
+            sizeBytes: stat.size,
+            modifiedAt: stat.mtimeMs,
+          };
+        })
+        .sort((a, b) => b.modifiedAt - a.modifiedAt)
+        .slice(0, 50);
+      res.json({ dir: baseDir, exists: true, files });
+    } catch {
+      res.status(500).json({ error: 'Could not read OBS output folder.', code: 'OBS_DIR_ERROR' });
+    }
+  });
+
+  // Stream a single video file from the OBS output folder with strict path confinement
+  app.get('/api/recorder/obs-file', (req: Request, res: Response) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({
+        error: 'OBS recording imports are only available on the local desktop app.',
+        code: 'LOOPBACK_ONLY',
+      });
+      return;
+    }
+    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    if (!name || path.basename(name) !== name || name.includes('..')) {
+      res.status(400).json({ error: 'Invalid recording file name.', code: 'INVALID_FILENAME' });
+      return;
+    }
+    const ext = path.extname(name).toLowerCase();
+    if (!VIDEO_EXTS.has(ext)) {
+      res.status(400).json({ error: 'Unsupported video file type.', code: 'UNSUPPORTED_TYPE' });
+      return;
+    }
+    const baseDir = resolveObsOutputDir(req.query.dir);
+    const resolved = path.resolve(baseDir, name);
+    if (!resolved.startsWith(baseDir + path.sep) || !fs.existsSync(resolved)) {
+      res.status(404).json({ error: 'Recording file not found.', code: 'NOT_FOUND' });
+      return;
+    }
+    res.setHeader('Content-Type', getVideoMime(ext));
+    fs.createReadStream(resolved).pipe(res);
+  });
+
+  // Real Discord webhook proxy (strictly allowlisted to Discord webhook HTTPS URLs)
+  app.post('/api/discord/send', async (req: Request, res: Response) => {
+    const webhookUrl = validateDiscordWebhookUrl(req.body?.webhookUrl);
+    if (!webhookUrl) {
+      res.status(400).json({
+        error: 'Enter a valid Discord webhook URL (https://discord.com/api/webhooks/...) in Settings.',
+        code: 'INVALID_WEBHOOK_URL',
+      });
+      return;
+    }
+
+    const content = typeof req.body?.content === 'string' ? req.body.content.slice(0, 1800) : '';
+    const title = typeof req.body?.title === 'string' ? req.body.title.slice(0, 240) : '';
+    const description =
+      typeof req.body?.description === 'string' ? req.body.description.slice(0, 1000) : '';
+
+    if (!content && !title && !description) {
+      res.status(400).json({ error: 'Message content cannot be empty.', code: 'EMPTY_MESSAGE' });
+      return;
+    }
+
+    const payload: Record<string, unknown> = {
+      username: 'Leagutility',
+    };
+    if (content) payload.content = content;
+    if (title || description) {
+      payload.embeds = [
+        {
+          title: title || 'Leagutility Update',
+          description: description || undefined,
+          color: 0x6366f1,
+          timestamp: new Date().toISOString(),
+        },
+      ];
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const upstream = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+
+      if (!upstream.ok) {
+        res.status(upstream.status >= 400 && upstream.status < 500 ? 400 : 502).json({
+          error: `Discord webhook rejected the request (HTTP ${upstream.status}).`,
+          code: 'DISCORD_REJECTED',
+        });
+        return;
+      }
+
+      res.json({ ok: true });
+    } catch {
+      res.status(502).json({
+        error: 'Could not reach Discord webhook endpoint. Check your URL and connection.',
+        code: 'DISCORD_NETWORK_ERROR',
+      });
+    }
+  });
+
+  // Manual Riot ID multi-match lookup + SUMMONER-V4 profile icon
+  app.post('/api/riot/recent-matches', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as RiotLookupRequest;
+    const parsedInput = parseLookupInput(body);
+    if (!parsedInput) {
+      res.status(400).json({
+        error: 'Enter a Riot ID in the format GameName#TAG (for example, YourName#NA1).',
+        code: 'INVALID_RIOT_ID',
+      });
+      return;
+    }
+
+    const requestedCount = typeof body.count === 'number' ? body.count : 5;
+    const safeCount = Math.min(10, Math.max(1, Math.floor(requestedCount)));
+
+    try {
+      const result = await worker.lookupRecentMatches(
+        parsedInput.gameName,
+        parsedInput.tagLine,
+        safeCount
+      );
+      res.json(result);
+    } catch (err) {
+      if (err instanceof RiotApiError) {
+        res.status(err.status).json({
+          error: err.message,
+          code: err.code,
+        });
+        return;
+      }
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unexpected server error while querying Riot API.';
+      res.status(500).json({
+        error: message,
+        code: 'INTERNAL_ERROR',
+      });
+    }
+  });
+
+  // Manual Riot ID single latest match lookup (kept for compatibility)
+  app.post('/api/riot/latest-match', async (req: Request, res: Response) => {
+    const parsedInput = parseLookupInput((req.body ?? {}) as RiotLookupRequest);
+    if (!parsedInput) {
+      res.status(400).json({
+        error: 'Enter a Riot ID in the format GameName#TAG (for example, YourName#NA1).',
+        code: 'INVALID_RIOT_ID',
+      });
+      return;
+    }
+
+    try {
+      const match = await worker.lookupLatestMatch(parsedInput.gameName, parsedInput.tagLine);
+      res.json({ match });
+    } catch (err) {
+      if (err instanceof RiotApiError) {
+        res.status(err.status).json({
+          error: err.message,
+          code: err.code,
+        });
+        return;
+      }
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Unexpected server error while querying Riot API.';
+      res.status(500).json({
+        error: message,
+        code: 'INTERNAL_ERROR',
+      });
+    }
+  });
+
+  // Mount Vite middleware in dev, static dist/ in production & Electron desktop
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = resolveDistDir();
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        res.sendFile(indexHtml);
+      } else {
+        res.status(404).send('Build output not found. Run npm run build first.');
+      }
+    });
+  }
+
+  const host = process.env.HOST || (isProd ? '127.0.0.1' : '0.0.0.0');
+  app.listen(PORT, host, () => {
+    console.log(`[leagutility] Server running on http://${host}:${PORT}`);
+    console.log(
+      `[leagutility] Riot worker ${worker.getStatus().running ? 'active' : 'paused'} | RIOT_API_KEY configured: ${worker.getStatus().apiKeyConfigured} | Auto-record: ${obsBridge.isAutoRecordEnabled()}`
+    );
+  });
+}
+
+createServer().catch((err) => {
+  console.error('[leagutility] Failed to start server:', err);
+  process.exit(1);
+});

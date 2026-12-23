@@ -1,0 +1,217 @@
+import type { ParsedRiotMatch } from '../shared/riotTypes';
+import type { GraphSeries, MatchRecord, ScoreboardEntry } from '../types';
+
+function pickIconForChamp(name: string): string {
+  const n = name.toLowerCase();
+  if (n.includes('jhin')) return 'crosshair';
+  if (n.includes('kai')) return 'zap';
+  if (n.includes('vayne') || n.includes('cait')) return 'target';
+  if (n.includes('lucian') || n.includes('brand')) return 'flame';
+  if (n.includes('ezreal') || n.includes('jinx') || n.includes('ahri')) return 'sparkles';
+  if (n.includes('naut') || n.includes('thresh') || n.includes('pyke')) return 'anchor';
+  if (n.includes('lux') || n.includes('leona')) return 'sun';
+  if (n.includes('diana') || n.includes('nocturne') || n.includes('nami')) return 'moon';
+  if (n.includes('ornn') || n.includes('pantheon') || n.includes('malph')) return 'shield';
+  return 'swords';
+}
+
+function formatK(val: number): string {
+  return val >= 1000 ? `${(val / 1000).toFixed(1)}k` : String(val);
+}
+
+function buildGraphSeries(
+  values: number[],
+  delta: string,
+  peak: string,
+  relativeZero: boolean
+): GraphSeries {
+  if (values.length < 2) {
+    return {
+      delta,
+      peak,
+      line: 'M0 60 L600 60',
+      area: 'M0 60 L600 60 L600 60 Z',
+      dotX: 300,
+      dotY: 60,
+    };
+  }
+
+  const minVal = relativeZero ? Math.min(0, ...values) : 0;
+  const maxVal = Math.max(relativeZero ? 1 : 10, ...values);
+  const span = Math.max(1, maxVal - minVal);
+
+  const coords = values.map((v, i) => {
+    const x = Math.round((i / (values.length - 1)) * 600);
+    const norm = (v - minVal) / span;
+    const y = Math.round(60 - norm * 48);
+    return { x, y };
+  });
+
+  const line = coords
+    .map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt.x} ${pt.y}`)
+    .join(' ');
+  const area = `${line} L600 60 L0 60 Z`;
+  const mid = coords[Math.floor(coords.length / 2)] ?? coords[0];
+
+  return { delta, peak, line, area, dotX: mid.x, dotY: mid.y };
+}
+
+function formatRiotId(gameName?: string, tagLine?: string): string {
+  const name = (gameName ?? '').trim();
+  const tag = (tagLine ?? '').trim();
+  if (!name) return '';
+  return tag ? `${name}#${tag}` : name;
+}
+
+export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
+  const toEntry = (p: ParsedRiotMatch['participants'][number]): ScoreboardEntry => ({
+    champion: p.isPlayer ? `${p.championName} (You)` : p.championName,
+    summonerId: formatRiotId(p.riotIdGameName, p.riotIdTagLine),
+    iconKey: pickIconForChamp(p.championName),
+    kda: `${p.kills}/${p.deaths}/${p.assists}`,
+    damage: formatK(p.totalDamageDealtToChampions),
+    isPlayer: p.isPlayer,
+  });
+
+  const blueTeam = parsed.participants.filter((p) => p.teamId === 100).map(toEntry);
+  const redTeam = parsed.participants.filter((p) => p.teamId === 200).map(toEntry);
+  const opponentParticipant = parsed.opponentParticipantId
+    ? parsed.participants.find((p) => p.participantId === parsed.opponentParticipantId)
+    : undefined;
+
+  const goldDiffFinal =
+    parsed.goldSeries.length > 0
+      ? parsed.goldSeries[parsed.goldSeries.length - 1]
+      : parsed.goldEarned - parsed.opponentGoldEarned;
+  const goldPeak =
+    parsed.goldSeries.length > 0 ? Math.max(...parsed.goldSeries) : goldDiffFinal;
+  const csDiff = parsed.totalCs - parsed.opponentTotalCs;
+  const xpFinal =
+    parsed.xpSeries.length > 0 ? parsed.xpSeries[parsed.xpSeries.length - 1] : 0;
+
+  const dateLabel = new Date(parsed.gameEndTimestamp).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+
+  const lastThreeMin = parsed.timelineCsComparison[parsed.timelineCsComparison.length - 1];
+
+  return {
+    id: parsed.matchId,
+    queue: parsed.queueLabel === 'Ranked Flex' ? 'Ranked Flex' : 'Ranked Solo/Duo',
+    queueShort: parsed.queueShort,
+    queueKey: parsed.queueShort === 'Ranked Flex' ? 'flex' : 'solo',
+    role: parsed.roleLabel,
+    result: parsed.result,
+    timeAgo: 'Just fetched',
+    recordedDate: dateLabel,
+    patch: parsed.patch,
+    duration: parsed.gameDurationLabel,
+    durationSeconds: parsed.gameDurationSec,
+    champion: parsed.championName,
+    championIconKey: pickIconForChamp(parsed.championName),
+    summoner: `${parsed.gameName}#${parsed.tagLine}`,
+    rank: 'Riot Live',
+    kills: parsed.kills,
+    deaths: parsed.deaths,
+    assists: parsed.assists,
+    cs: parsed.totalCs,
+    csPerMin: parsed.csPerMin,
+    gold: formatK(parsed.goldEarned),
+    kp: `${parsed.killParticipationPct}%`,
+    vision: parsed.visionScore,
+    buildSummary:
+      parsed.itemNames.length > 0
+        ? parsed.itemNames.slice(0, 3).join(' · ')
+        : 'No completed items',
+    opponent: parsed.opponentChampionName,
+    opponentSummoner: opponentParticipant
+      ? formatRiotId(opponentParticipant.riotIdGameName, opponentParticipant.riotIdTagLine)
+      : undefined,
+    opponentIconKey: pickIconForChamp(parsed.opponentChampionName),
+    opponentKda: parsed.opponentKda,
+    score: parsed.score,
+    scoreHud: `${parsed.teamKillsBlue} vs ${parsed.teamKillsRed} · ${parsed.kills}/${parsed.deaths}/${parsed.assists} · ${parsed.totalCs} CS`,
+    winrateSummary: `${parsed.csPerMin.toFixed(1)} CS/m`,
+    clipTitle: `${parsed.championName} · ${parsed.kills}/${parsed.deaths}/${parsed.assists} Highlight`,
+    clipInPct: 35,
+    clipOutPct: 75,
+    source: 'riot',
+    participantId: parsed.participantId,
+    opponentParticipantId: parsed.opponentParticipantId,
+    teamPosition: parsed.teamPosition,
+    timelineCsComparison: parsed.timelineCsComparison,
+    itemIds: parsed.itemIds ?? [],
+    events:
+      parsed.timelineEvents && parsed.timelineEvents.length > 0
+        ? parsed.timelineEvents.map((ev) => {
+            const totalMin = Math.floor(ev.seconds / 60);
+            const remSec = Math.floor(ev.seconds % 60);
+            return {
+              id: ev.id,
+              time: `${String(totalMin).padStart(2, '0')}:${String(remSec).padStart(2, '0')}`,
+              seconds: ev.seconds,
+              pct: Math.min(
+                98,
+                Math.max(2, Math.round((ev.seconds / Math.max(1, parsed.gameDurationSec)) * 100))
+              ),
+              category: ev.category,
+              shortLabel: ev.shortLabel,
+              label: ev.label,
+            };
+          })
+        : parsed.timelineCsComparison.map((pt, idx) => ({
+            id: `${parsed.matchId}-cs-${pt.minute}`,
+            time: `${String(pt.minute).padStart(2, '0')}:00`,
+            seconds: pt.minute * 60,
+            pct: Math.min(
+              95,
+              Math.max(5, Math.round((pt.minute / Math.max(1, parsed.gameDurationSec / 60)) * 100))
+            ),
+            category: idx % 2 === 0 ? 'kills' : 'dragon',
+            shortLabel: `${String(pt.minute).padStart(2, '0')}:00 CS`,
+            label: `${pt.minute}m CS: ${pt.playerCs} vs ${pt.opponentCs} (${pt.diff >= 0 ? '+' : ''}${pt.diff})`,
+          })),
+    blueTeam,
+    redTeam,
+    matchup: [
+      { metric: 'CS', player: String(parsed.totalCs), opponent: String(parsed.opponentTotalCs) },
+      { metric: 'CS/min', player: parsed.csPerMin.toFixed(1), opponent: parsed.opponentCsPerMin.toFixed(1) },
+      { metric: 'Gold', player: formatK(parsed.goldEarned), opponent: formatK(parsed.opponentGoldEarned) },
+      { metric: 'Damage', player: formatK(parsed.damageDealt), opponent: formatK(parsed.opponentDamageDealt) },
+      { metric: 'Vision', player: String(parsed.visionScore), opponent: String(parsed.opponentVisionScore) },
+    ],
+    items: (parsed.itemIds ?? []).map((itemId, i) => ({
+      time: `Slot ${i + 1}`,
+      name: parsed.itemNames[i] ?? `Item #${itemId}`,
+      itemId,
+    })),
+    radarPoints: '100,26 142,60 126,110 78,104 54,58',
+    graphs: {
+      gold: buildGraphSeries(
+        parsed.goldSeries,
+        `${goldDiffFinal >= 0 ? '+' : ''}${formatK(goldDiffFinal)} lane gold diff`,
+        `Peak ${goldPeak >= 0 ? '+' : ''}${formatK(goldPeak)}`,
+        true
+      ),
+      cs: buildGraphSeries(
+        parsed.csSeries,
+        `${parsed.totalCs} CS (${parsed.csPerMin.toFixed(1)}/min)`,
+        `${csDiff >= 0 ? '+' : ''}${csDiff} CS vs ${parsed.opponentChampionName}`,
+        false
+      ),
+      xp: buildGraphSeries(
+        parsed.xpSeries,
+        `${xpFinal >= 0 ? '+' : ''}${xpFinal} XP diff`,
+        lastThreeMin ? `${lastThreeMin.minute}m CS: ${lastThreeMin.playerCs}` : 'Timeline synced',
+        true
+      ),
+      apm: buildGraphSeries(
+        parsed.csSeries.map((v, i) => (i > 0 ? Math.max(0, v - parsed.csSeries[i - 1]) * 18 : 0)),
+        'CS pace estimate',
+        `${parsed.csPerMin.toFixed(1)} avg CS/min`,
+        false
+      ),
+    },
+  };
+}

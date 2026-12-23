@@ -1,0 +1,507 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leagutility — Settings</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="26d16688440a65b6===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#6366F1',
+        'on-primary': '#070707',
+        'primary-container': '#818CF8',
+        'on-primary-container': '#0B0D14',
+        'primary-tint': '#1D2238',
+        'on-primary-tint': '#C7D2FE',
+        'secondary': '#4ADE80',
+        'on-secondary': '#052E16',
+        'secondary-container': '#0F291E',
+        'on-secondary-container': '#86EFAC',
+        'tertiary': '#F5C451',
+        'on-tertiary': '#271C04',
+        'tertiary-container': '#2B220B',
+        'on-tertiary-container': '#FDE68A',
+        'error': '#F87171',
+        'on-error': '#1F0B0D',
+        'error-container': '#2D1418',
+        'on-error-container': '#FCA5A5',
+        'background': '#0F121B',
+        'on-background': '#F1F5F9',
+        'surface': '#0F121B',
+        'surface-dim': '#090B11',
+        'surface-bright': '#23293B',
+        'surface-container-lowest': '#141824',
+        'surface-container-low': '#191E2D',
+        'surface-container': '#1E2436',
+        'surface-container-high': '#23293B',
+        'surface-container-highest': '#2A3147',
+        'on-surface': '#F1F5F9',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#64748B',
+        'outline-variant': '#262D40',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#141824',
+        'discord': '#5865F2',
+        'on-discord': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    /* Live Theme Preview Overrides */
+    body[data-theme="hextech"] { background-color: #0B0F14 !important; }
+    body[data-theme="hextech"] aside, body[data-theme="hextech"] header, body[data-theme="hextech"] section { border-color: #1E293B !important; }
+    body[data-theme="void"] { background-color: #0E0B14 !important; }
+    body[data-theme="void"] aside, body[data-theme="void"] header, body[data-theme="void"] section { border-color: #2E2344 !important; }
+    body[data-theme="daylight"] { background-color: #F8FAFC !important; color: #0F172A !important; }
+    body[data-theme="daylight"] aside, body[data-theme="daylight"] header, body[data-theme="daylight"] section { background-color: #FFFFFF !important; border-color: #E2E8F0 !important; color: #0F172A !important; }
+    body[data-theme="daylight"] .text-on-surface { color: #0F172A !important; }
+    body[data-theme="daylight"] .text-on-surface-variant { color: #475569 !important; }
+    body[data-theme="daylight"] .bg-surface-container-low { background-color: #F1F5F9 !important; }
+    body[data-theme="daylight"] .bg-surface-container-lowest { background-color: #FFFFFF !important; }
+    .snow-card-frost { background-image: radial-gradient(ellipse 95% 55% at 50% 0%, rgba(248, 250, 252, 0.25) 0%, rgba(226, 232, 240, 0.08) 55%, transparent 100%), radial-gradient(circle at 8% 96%, rgba(241, 245, 249, 0.20) 0%, transparent 48%), radial-gradient(circle at 92% 96%, rgba(241, 245, 249, 0.18) 0%, transparent 45%); box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.48), inset 0 14px 24px -10px rgba(248, 250, 252, 0.34), inset 0 -12px 20px -14px rgba(226, 232, 240, 0.22); }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased" data-theme="midnight">
+  <div class="min-h-screen flex">
+    <!-- Left App Sidebar -->
+    <aside class="relative overflow-hidden w-60 shrink-0 min-h-screen bg-surface-container-lowest border-r border-outline-variant flex flex-col justify-between p-gutter-md">
+      <div class="flex flex-col gap-gutter-lg">
+        <!-- Brand -->
+        <div class="flex items-center justify-between gap-2 px-2">
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2 text-on-surface">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-primary text-on-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">bolt</span>
+            </span>
+            <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Leagutility</span>
+          </a>
+          <span class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">LOCAL</span>
+        </div>
+
+        <!-- Library Nav -->
+        <nav aria-label="Library sections" class="flex flex-col gap-1">
+          <span data-design-text-token="label-sm" class="px-2 pb-1 font-body text-label-sm text-on-surface-variant">LIBRARY</span>
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">sports_esports</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Games</span>
+          </a>
+          <a href="../match-replay/MatchReplay.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">analytics</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Match Replay</span>
+          </a>
+          <a href="../clip-editor/ClipEditor.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_cut</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Clips &amp; Discord</span>
+          </a>
+          <a href="../account-dashboard/AccountDashboard.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Account &amp; Builds</span>
+          </a>
+          <a href="../settings/Settings.html" aria-current="page" class="flex items-center gap-2.5 px-2.5 py-2 rounded bg-primary-tint text-on-primary-tint">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Settings</span>
+          </a>
+        </nav>
+
+        <!-- System & Storage -->
+        <div class="flex flex-col gap-3 px-2 pt-2 border-t border-outline-variant">
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">STORAGE</span>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-body-sm">
+              <span class="text-on-surface">Local NVMe</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">173 MB</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div class="w-1/4 h-full rounded-full bg-primary"></div>
+            </div>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">4.2 GB / 500 GB</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5 pt-2">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">VODS</span>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Recorded</span>
+              <span class="font-mono text-mono-sm text-on-surface tabular-nums">24</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Discord Sent</span>
+              <span class="font-mono text-mono-sm text-on-primary-tint tabular-nums">12</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Live Recorder Status with Animated Snow -->
+      <div class="relative flex flex-col gap-2 pt-gutter-md border-t border-outline-variant">
+        <!-- Animated Falling Snow Canvas -->
+        <canvas id="sidebar-snow-canvas" width="208" height="176" class="pointer-events-none absolute -top-36 left-0 w-full h-44" aria-hidden="true"></canvas>
+
+        <div class="relative p-2.5 rounded bg-surface-container-low border border-outline-variant snow-card-frost flex items-center justify-between gap-2">
+          <!-- Lush multi-layered snowbank cap resting on top edge of the card -->
+          <svg viewBox="0 0 208 20" preserveAspectRatio="none" class="pointer-events-none absolute -top-3 left-0 w-full h-5" aria-hidden="true">
+            <defs>
+              <linearGradient id="snowGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"></stop>
+                <stop offset="65%" stop-color="#E2E8F0" stop-opacity="0.88"></stop>
+                <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.0"></stop>
+              </linearGradient>
+              <filter id="snowGlow" x="-10%" y="-30%" width="120%" height="160%">
+                <feGaussianBlur stdDeviation="1.4"></feGaussianBlur>
+              </filter>
+            </defs>
+            <path d="M0,15 C10,5 24,3 42,8 C58,12 72,5 94,9 C114,12 132,4 156,7 C174,9 192,4 208,14 L208,18 L0,18 Z" fill="#FFFFFF" fill-opacity="0.45" filter="url(#snowGlow)"></path>
+            <path d="M2,13 C12,5 26,4 44,8 C60,11 76,6 96,9 C116,12 134,5 156,8 C174,10 192,5 206,13 L206,16 L2,16 Z" fill="url(#snowGrad)"></path>
+          </svg>
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-secondary"></span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface">Manual Record</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-primary-tint">Ready to capture</span>
+            </div>
+          </div>
+          <span class="px-1.5 py-0.5 rounded-sm bg-surface-container-high font-mono text-mono-sm text-on-surface">F8</span>
+        </div>
+        <div class="px-2 flex items-center justify-between font-mono text-mono-sm text-on-surface-variant tabular-nums">
+          <span>16 MB RAM</span>
+          <span>391 FPS</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Settings Area -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <header class="px-gutter-lg py-gutter-md border-b border-outline-variant bg-surface flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-2.5">
+          <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">settings</span>
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Settings</h1>
+        </div>
+        <span id="capture-summary-pill" class="px-3 py-1 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface tabular-nums">1080p · 60 FPS · ~14 MB/min</span>
+      </header>
+
+      <main class="flex-1 px-gutter-lg py-gutter-lg pb-24 flex flex-col gap-gutter-lg max-w-5xl">
+        <!-- 1. Video Recording Quality -->
+        <section class="rounded bg-surface-container-lowest border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Video Recording</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Set capture resolution and frame rate for automatic match VODs and F8 clips</p>
+            </div>
+            <span class="px-2 py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">NVENC H.264</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+            <!-- Resolution -->
+            <div class="flex flex-col gap-2">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">Video Resolution</span>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button type="button" onclick="setResolution(&#39;720p&#39;)" id="res-720p" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">720p</button>
+                <button type="button" onclick="setResolution(&#39;1080p&#39;)" id="res-1080p" class="px-3 py-2 rounded bg-primary-tint border border-primary font-mono text-mono-sm text-on-primary-tint transition-colors duration-state-change">1080p</button>
+                <button type="button" onclick="setResolution(&#39;1440p&#39;)" id="res-1440p" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">1440p</button>
+                <button type="button" onclick="setResolution(&#39;4K&#39;)" id="res-4K" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">4K</button>
+              </div>
+            </div>
+
+            <!-- Frame Rate -->
+            <div class="flex flex-col gap-2">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">Frame Rate (FPS)</span>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button type="button" onclick="setFps(&#39;30&#39;)" id="fps-30" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">30 FPS</button>
+                <button type="button" onclick="setFps(&#39;60&#39;)" id="fps-60" class="px-3 py-2 rounded bg-primary-tint border border-primary font-mono text-mono-sm text-on-primary-tint transition-colors duration-state-change">60 FPS</button>
+                <button type="button" onclick="setFps(&#39;120&#39;)" id="fps-120" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">120 FPS</button>
+                <button type="button" onclick="setFps(&#39;144&#39;)" id="fps-144" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change">144 FPS</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Discord Webhook -->
+        <section class="rounded bg-surface-container-lowest border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Discord Webhook</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Choose the default Discord channel and webhook endpoint for quick match &amp; clip sharing</p>
+            </div>
+            <span class="px-2 py-0.5 rounded-sm bg-secondary-container text-on-secondary-container font-mono text-mono-sm">Connected</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-gutter-md items-end">
+            <label class="md:col-span-4 flex flex-col gap-1.5">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">Default Channel</span>
+              <select id="settings-webhook-channel" onchange="onChannelChange()" class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant text-body-md text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <option value="#duo-queue-clips">#duo-queue-clips (Personal)</option>
+                <option value="#ranked-highlights">#ranked-highlights (Flex Squad)</option>
+                <option value="#vod-review">#vod-review (Coaching)</option>
+              </select>
+            </label>
+
+            <label class="md:col-span-6 flex flex-col gap-1.5">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">Webhook URL</span>
+              <input id="settings-webhook-url" type="url" value="https://discord.com/api/webhooks/1294821940/k8xQ..." class="px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            </label>
+
+            <div class="md:col-span-2">
+              <button type="button" onclick="testWebhook()" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-discord text-on-discord hover:opacity-90 transition-opacity duration-state-change">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">send</span>
+                <span data-design-text-token="label-lg" class="font-body text-label-lg">Test</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. App Themes -->
+        <section class="rounded bg-surface-container-lowest border border-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div>
+              <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Appearance &amp; Themes</h2>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Switch between curated color palettes for Leagutility</p>
+            </div>
+            <span id="active-theme-label" class="font-mono text-mono-sm text-on-primary-tint">Midnight Slate</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
+            <!-- Theme 1: Midnight Slate -->
+            <button type="button" onclick="selectTheme(&#39;midnight&#39;, &#39;Midnight Slate&#39;)" id="theme-midnight" class="text-left p-gutter-md rounded bg-surface-container-low border border-primary flex flex-col gap-3 transition-colors duration-state-change">
+              <div class="flex items-center justify-between gap-2 w-full">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Midnight Slate</span>
+                <span id="badge-midnight" class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">Active</span>
+              </div>
+              <svg viewBox="0 0 120 28" class="w-full h-7 rounded-sm border border-outline-variant" aria-hidden="true">
+                <rect x="0" y="0" width="40" height="28" fill="#0F121B"></rect>
+                <rect x="40" y="0" width="40" height="28" fill="#191E2D"></rect>
+                <rect x="80" y="0" width="40" height="28" fill="#6366F1"></rect>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Deep navy slate &amp; periwinkle indigo</span>
+            </button>
+
+            <!-- Theme 2: Hextech Obsidian -->
+            <button type="button" onclick="selectTheme(&#39;hextech&#39;, &#39;Hextech Obsidian&#39;)" id="theme-hextech" class="text-left p-gutter-md rounded bg-surface-container-low border border-outline-variant hover:border-outline flex flex-col gap-3 transition-colors duration-state-change">
+              <div class="flex items-center justify-between gap-2 w-full">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Hextech Obsidian</span>
+                <span id="badge-hextech" hidden class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">Active</span>
+              </div>
+              <svg viewBox="0 0 120 28" class="w-full h-7 rounded-sm border border-outline-variant" aria-hidden="true">
+                <rect x="0" y="0" width="40" height="28" fill="#0B0F14"></rect>
+                <rect x="40" y="0" width="40" height="28" fill="#0EA5E9"></rect>
+                <rect x="80" y="0" width="40" height="28" fill="#F5C451"></rect>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Obsidian dark with hextech cyan &amp; gold</span>
+            </button>
+
+            <!-- Theme 3: Void Amethyst -->
+            <button type="button" onclick="selectTheme(&#39;void&#39;, &#39;Void Amethyst&#39;)" id="theme-void" class="text-left p-gutter-md rounded bg-surface-container-low border border-outline-variant hover:border-outline flex flex-col gap-3 transition-colors duration-state-change">
+              <div class="flex items-center justify-between gap-2 w-full">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Void Amethyst</span>
+                <span id="badge-void" hidden class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">Active</span>
+              </div>
+              <svg viewBox="0 0 120 28" class="w-full h-7 rounded-sm border border-outline-variant" aria-hidden="true">
+                <rect x="0" y="0" width="40" height="28" fill="#0E0B14"></rect>
+                <rect x="40" y="0" width="40" height="28" fill="#1E172E"></rect>
+                <rect x="80" y="0" width="40" height="28" fill="#A855F7"></rect>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Deep voidplum with amethyst accents</span>
+            </button>
+
+            <!-- Theme 4: Clean Daylight -->
+            <button type="button" onclick="selectTheme(&#39;daylight&#39;, &#39;Clean Daylight&#39;)" id="theme-daylight" class="text-left p-gutter-md rounded bg-surface-container-low border border-outline-variant hover:border-outline flex flex-col gap-3 transition-colors duration-state-change">
+              <div class="flex items-center justify-between gap-2 w-full">
+                <span data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Clean Daylight</span>
+                <span id="badge-daylight" hidden class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">Active</span>
+              </div>
+              <svg viewBox="0 0 120 28" class="w-full h-7 rounded-sm border border-outline-variant" aria-hidden="true">
+                <rect x="0" y="0" width="40" height="28" fill="#F8FAFC"></rect>
+                <rect x="40" y="0" width="40" height="28" fill="#E2E8F0"></rect>
+                <rect x="80" y="0" width="40" height="28" fill="#4F46E5"></rect>
+              </svg>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Crisp light mode for daytime review</span>
+            </button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Confirmation Toast -->
+  <div id="settings-toast" hidden class="fixed bottom-6 right-6 z-40 px-4 py-3 rounded bg-surface-container-high text-on-surface border border-outline-variant flex items-center gap-3">
+    <span class="material-symbols-outlined text-secondary text-headline-md" aria-hidden="true">check_circle</span>
+    <span id="settings-toast-msg" data-design-text-token="body-md" class="font-body text-body-md">Settings saved</span>
+  </div>
+
+  <script>
+    let currentRes = '1080p';
+    let currentFps = '60';
+    const resSizes = { '720p': 7, '1080p': 14, '1440p': 24, '4K': 48 };
+    const fpsMult = { '30': 0.6, '60': 1, '120': 1.65, '144': 1.9 };
+
+    function updateSummary() {
+      const mb = Math.round(resSizes[currentRes] * fpsMult[currentFps]);
+      document.getElementById('capture-summary-pill').textContent =
+        currentRes + ' · ' + currentFps + ' FPS · ~' + mb + ' MB/min';
+    }
+
+    function setResolution(res) {
+      currentRes = res;
+      ['720p', '1080p', '1440p', '4K'].forEach(r => {
+        const btn = document.getElementById('res-' + r);
+        btn.className = r === res
+          ? 'px-3 py-2 rounded bg-primary-tint border border-primary font-mono text-mono-sm text-on-primary-tint transition-colors duration-state-change'
+          : 'px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change';
+      });
+      updateSummary();
+      showToast('Recording resolution set to ' + res);
+    }
+
+    function setFps(fps) {
+      currentFps = fps;
+      ['30', '60', '120', '144'].forEach(f => {
+        const btn = document.getElementById('fps-' + f);
+        btn.className = f === fps
+          ? 'px-3 py-2 rounded bg-primary-tint border border-primary font-mono text-mono-sm text-on-primary-tint transition-colors duration-state-change'
+          : 'px-3 py-2 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface-variant hover:text-on-surface transition-colors duration-state-change';
+      });
+      updateSummary();
+      showToast('Frame rate set to ' + fps + ' FPS');
+    }
+
+    function onChannelChange() {
+      const ch = document.getElementById('settings-webhook-channel').value;
+      showToast('Default webhook switched to ' + ch);
+    }
+
+    function testWebhook() {
+      const ch = document.getElementById('settings-webhook-channel').value;
+      showToast('Test ping delivered to ' + ch);
+    }
+
+    function selectTheme(id, label) {
+      document.body.setAttribute('data-theme', id);
+      document.getElementById('active-theme-label').textContent = label;
+      ['midnight', 'hextech', 'void', 'daylight'].forEach(t => {
+        const card = document.getElementById('theme-' + t);
+        const badge = document.getElementById('badge-' + t);
+        const active = t === id;
+        card.className = active
+          ? 'text-left p-gutter-md rounded bg-surface-container-low border border-primary flex flex-col gap-3 transition-colors duration-state-change'
+          : 'text-left p-gutter-md rounded bg-surface-container-low border border-outline-variant hover:border-outline flex flex-col gap-3 transition-colors duration-state-change';
+        badge.hidden = !active;
+      });
+      showToast('Theme switched to ' + label);
+    }
+
+    function showToast(msg) {
+      document.getElementById('settings-toast-msg').textContent = msg;
+      const t = document.getElementById('settings-toast');
+      t.hidden = false;
+      setTimeout(() => { t.hidden = true; }, 2600);
+    }
+
+    (function initSidebarSnow() {
+      const canvas = document.getElementById('sidebar-snow-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      const flakes = Array.from({ length: 48 }, (_, i) => ({
+        x: ((i * 37) % w) + Math.random() * 8,
+        y: Math.random() * h,
+        r: 0.65 + Math.random() * 1.25,
+        vy: 0.28 + Math.random() * 0.45,
+        vx: (Math.random() - 0.5) * 0.14,
+        alpha: 0.25 + Math.random() * 0.65,
+        sway: 0.18 + Math.random() * 0.25,
+        phase: Math.random() * Math.PI * 2
+      }));
+      let t = 0;
+      function drawFrame(advance) {
+        ctx.clearRect(0, 0, w, h);
+        for (const f of flakes) {
+          if (advance) {
+            f.y += f.vy;
+            f.x += f.vx + Math.sin(t * 0.018 + f.phase) * f.sway;
+            if (f.y > h + 2) { f.y = -2; f.x = Math.random() * w; }
+            if (f.x < -2) f.x = w + 2;
+            if (f.x > w + 2) f.x = -2;
+          }
+          const topFade = Math.min(1, Math.max(0, f.y / 38));
+          const bottomFade = f.y > h - 22 ? Math.max(0, (h - f.y) / 22) : 1;
+          ctx.fillStyle = `rgba(241, 245, 249, ${(f.alpha * topFade * bottomFade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        t++;
+      }
+      drawFrame(false);
+      function tick() {
+        drawFrame(true);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })();
+  </script>
+
+
+</body></html>

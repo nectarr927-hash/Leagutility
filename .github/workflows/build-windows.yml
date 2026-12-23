@@ -1,0 +1,124 @@
+name: Build Windows Installer (Tauri v2)
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  # Standard unsigned test build for regular branch pushes / manual runs
+  build-windows-dev:
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build Tauri v2 Windows installer
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Leagutility-Windows-Installer
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/leagutility.exe
+          if-no-files-found: error
+
+  # Signed auto-update release build when pushing a version tag (e.g. v1.0.1)
+  release-windows:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify updater signing secrets are configured
+        shell: pwsh
+        env:
+          SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_PRIVATE_KEY)) {
+            throw "Missing GitHub Secret TAURI_SIGNING_PRIVATE_KEY. See AUTO_UPDATES_GUIDE.md."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:UPDATER_PUBLIC_KEY)) {
+            throw "Missing GitHub Variable TAURI_UPDATER_PUBLIC_KEY. See AUTO_UPDATES_GUIDE.md."
+          }
+
+      - name: Sync version from git tag and write release updater config
+        shell: pwsh
+        env:
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          PUBKEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          $version = $env:REF_NAME -replace '^v', ''
+          $config = @{
+            version = $version
+            bundle = @{
+              createUpdaterArtifacts = $true
+            }
+            plugins = @{
+              updater = @{
+                active = $true
+                pubkey = $env:PUBKEY.Trim()
+                endpoints = @("https://github.com/$($env:REPO)/releases/latest/download/latest.json")
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          Set-Content -Path "src-tauri/tauri.release.conf.json" -Value $config -Encoding UTF8
+
+      - name: Build signed installer and publish GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --config src-tauri/tauri.release.conf.json
+          tagName: v__VERSION__
+          releaseName: "Leagutility v__VERSION__"
+          releaseBody: "Automatic update release built from ${{ github.ref_name }}."
+          releaseDraft: false
+          prerelease: false

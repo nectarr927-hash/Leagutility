@@ -1,0 +1,6 @@
+{
+  "name": "Leagutility",
+  "description": "Local League of Legends match recorder, replay analyzer, clip editor, Discord webhook sharer, and champion build tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,657 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Leagutility — Account &amp; Notes</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="26d16688440a65b6===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#6366F1',
+        'on-primary': '#070707',
+        'primary-container': '#818CF8',
+        'on-primary-container': '#0B0D14',
+        'primary-tint': '#1D2238',
+        'on-primary-tint': '#C7D2FE',
+        'secondary': '#4ADE80',
+        'on-secondary': '#052E16',
+        'secondary-container': '#0F291E',
+        'on-secondary-container': '#86EFAC',
+        'tertiary': '#F5C451',
+        'on-tertiary': '#271C04',
+        'tertiary-container': '#2B220B',
+        'on-tertiary-container': '#FDE68A',
+        'error': '#F87171',
+        'on-error': '#1F0B0D',
+        'error-container': '#2D1418',
+        'on-error-container': '#FCA5A5',
+        'background': '#0F121B',
+        'on-background': '#F1F5F9',
+        'surface': '#0F121B',
+        'surface-dim': '#090B11',
+        'surface-bright': '#23293B',
+        'surface-container-lowest': '#141824',
+        'surface-container-low': '#191E2D',
+        'surface-container': '#1E2436',
+        'surface-container-high': '#23293B',
+        'surface-container-highest': '#2A3147',
+        'on-surface': '#F1F5F9',
+        'on-surface-variant': '#94A3B8',
+        'outline': '#64748B',
+        'outline-variant': '#262D40',
+        'inverse-surface': '#F1F5F9',
+        'inverse-on-surface': '#141824',
+        'discord': '#5865F2',
+        'on-discord': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; } .snow-card-frost { background-image: radial-gradient(ellipse 95% 55% at 50% 0%, rgba(248, 250, 252, 0.25) 0%, rgba(226, 232, 240, 0.08) 55%, transparent 100%), radial-gradient(circle at 8% 96%, rgba(241, 245, 249, 0.20) 0%, transparent 48%), radial-gradient(circle at 92% 96%, rgba(241, 245, 249, 0.18) 0%, transparent 45%); box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.48), inset 0 14px 24px -10px rgba(248, 250, 252, 0.34), inset 0 -12px 20px -14px rgba(226, 232, 240, 0.22); }</style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-screen flex">
+    <!-- Left App Sidebar (matches RecorderHome shell) -->
+    <aside class="relative overflow-hidden w-60 shrink-0 min-h-screen bg-surface-container-lowest border-r border-outline-variant flex flex-col justify-between p-gutter-md">
+      <div class="flex flex-col gap-gutter-lg">
+        <!-- Brand -->
+        <div class="flex items-center justify-between gap-2 px-2">
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2 text-on-surface">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-primary text-on-primary">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">bolt</span>
+            </span>
+            <span data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Leagutility</span>
+          </a>
+          <span class="px-1.5 py-0.5 rounded-sm bg-primary-tint text-on-primary-tint font-mono text-mono-sm">LOCAL</span>
+        </div>
+
+        <!-- Library Nav -->
+        <nav aria-label="Library sections" class="flex flex-col gap-1">
+          <span data-design-text-token="label-sm" class="px-2 pb-1 font-body text-label-sm text-on-surface-variant">LIBRARY</span>
+          <a href="../recorder-home/RecorderHome.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">sports_esports</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Games</span>
+          </a>
+          <a href="../match-replay/MatchReplay.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">analytics</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Match Replay</span>
+          </a>
+          <a href="../clip-editor/ClipEditor.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">content_cut</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Clips &amp; Discord</span>
+          </a>
+          <a href="../account-dashboard/AccountDashboard.html" aria-current="page" class="flex items-center gap-2.5 px-2.5 py-2 rounded bg-primary-tint text-on-primary-tint">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">person</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Account &amp; Builds</span>
+          </a>
+          <a href="../settings/Settings.html" class="flex items-center gap-2.5 px-2.5 py-2 rounded text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-lg" class="font-body text-label-lg">Settings</span>
+          </a>
+        </nav>
+
+        <!-- System & Storage -->
+        <div class="flex flex-col gap-3 px-2 pt-2 border-t border-outline-variant">
+          <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">STORAGE</span>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-body-sm">
+              <span class="text-on-surface">Local NVMe</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">173 MB</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div class="w-1/4 h-full rounded-full bg-primary"></div>
+            </div>
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums">4.2 GB / 500 GB</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5 pt-2">
+            <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface-variant">VODS</span>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Recorded</span>
+              <span class="font-mono text-mono-sm text-on-surface tabular-nums">24</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-body-sm text-on-surface-variant">Discord Sent</span>
+              <span class="font-mono text-mono-sm text-on-primary-tint tabular-nums">12</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Live Recorder Status with Animated Snow -->
+      <div class="relative flex flex-col gap-2 pt-gutter-md border-t border-outline-variant">
+        <!-- Animated Falling Snow Canvas -->
+        <canvas id="sidebar-snow-canvas" width="208" height="176" class="pointer-events-none absolute -top-36 left-0 w-full h-44" aria-hidden="true"></canvas>
+
+        <div class="relative p-2.5 rounded bg-surface-container-low border border-outline-variant snow-card-frost flex items-center justify-between gap-2">
+          <!-- Lush multi-layered snowbank cap resting on top edge of the card -->
+          <svg viewBox="0 0 208 20" preserveAspectRatio="none" class="pointer-events-none absolute -top-3 left-0 w-full h-5" aria-hidden="true">
+            <defs>
+              <linearGradient id="snowGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"></stop>
+                <stop offset="65%" stop-color="#E2E8F0" stop-opacity="0.88"></stop>
+                <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.0"></stop>
+              </linearGradient>
+              <filter id="snowGlow" x="-10%" y="-30%" width="120%" height="160%">
+                <feGaussianBlur stdDeviation="1.4"></feGaussianBlur>
+              </filter>
+            </defs>
+            <path d="M0,15 C10,5 24,3 42,8 C58,12 72,5 94,9 C114,12 132,4 156,7 C174,9 192,4 208,14 L208,18 L0,18 Z" fill="#FFFFFF" fill-opacity="0.45" filter="url(#snowGlow)"></path>
+            <path d="M2,13 C12,5 26,4 44,8 C60,11 76,6 96,9 C116,12 134,5 156,8 C174,10 192,5 206,13 L206,16 L2,16 Z" fill="url(#snowGrad)"></path>
+          </svg>
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-secondary"></span>
+            <div class="flex flex-col">
+              <span data-design-text-token="label-sm" class="font-body text-label-sm text-on-surface">Manual Record</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-primary-tint">Ready to capture</span>
+            </div>
+          </div>
+          <span class="px-1.5 py-0.5 rounded-sm bg-surface-container-high font-mono text-mono-sm text-on-surface">F8</span>
+        </div>
+        <div class="px-2 flex items-center justify-between font-mono text-mono-sm text-on-surface-variant tabular-nums">
+          <span>16 MB RAM</span>
+          <span>391 FPS</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Account Dashboard Area -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Top Bar -->
+      <header class="px-gutter-lg py-gutter-sm border-b border-outline-variant bg-surface flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">person</span>
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Account Dashboard</h1>
+        </div>
+
+        <div class="flex items-center gap-1 p-1 rounded bg-surface-container-low border border-outline-variant" role="group" aria-label="Filter account stats by queue">
+          <button type="button" id="q-all" onclick="setQueue(&#39;all&#39;)" class="px-2.5 py-1 rounded-sm bg-surface-container-high text-on-surface border border-primary font-mono text-mono-sm">All</button>
+          <button type="button" id="q-solo" onclick="setQueue(&#39;solo&#39;)" class="px-2.5 py-1 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">Solo</button>
+          <button type="button" id="q-flex" onclick="setQueue(&#39;flex&#39;)" class="px-2.5 py-1 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm">Flex</button>
+        </div>
+      </header>
+
+      <main class="flex-1 px-gutter-lg py-gutter-lg pb-24 flex flex-col gap-gutter-lg">
+        <!-- DPM.LOL-Inspired League ID + Sparkline Stat Grid -->
+        <section aria-label="League ID and performance stats" class="p-gutter-md rounded bg-surface-container-lowest border border-outline-variant flex flex-col gap-gutter-md">
+          <!-- League ID Identity Row -->
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md">
+              <div class="relative shrink-0">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrCMwJtJtuIvBbNpkScBe79HCyK401VLM1bxPvPbFsAUg6olEYaR9kHVzU3_I81ZMbps6OcXuOSYvEstPoMml-qm18AT0pmaNYLmmdyv-1Mqi4Usz5-Yg3WeHCd-FvCf0ONtyGj6m3-j4h-Iwmjhphr3vykUbJjd9wamQLtyfwZutp2s9vFU-2KTMuskWFeb4zWe6q4zP_Ba0Q4nbfrx04HlPhvS_vSBYGaZAp0Kgg_RCprfUdbDJaWny9Ov" alt="JhinMain#NA1 League of Legends Summoner Icon" class="w-16 h-16 rounded object-cover border border-outline-variant" data-stitch-original-src="f74c6c071e694b98===../../images/lol_summoner_icon.jpg">
+                <span class="absolute -top-1.5 -left-1.5 px-1.5 py-0.5 rounded-sm bg-surface-container-high text-on-surface border border-outline-variant font-mono text-mono-sm">NA1</span>
+                <span class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 rounded-sm bg-surface-container-high border border-outline-variant font-mono text-mono-sm text-on-surface tabular-nums">312</span>
+              </div>
+              <div class="flex flex-col">
+                <div class="flex items-center gap-2">
+                  <span data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">JhinMain</span>
+                  <span class="px-2 py-0.5 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant font-mono text-mono-sm">Emerald IV</span>
+                </div>
+                <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant">#NA1</span>
+              </div>
+            </div>
+
+            <div class="flex flex-col items-end gap-1">
+              <span id="stat-wl-header" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface tabular-nums">14W – 10L · 58.3% WR</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">vs. your season average</span>
+            </div>
+          </div>
+
+          <!-- 4-Column Sparkline Stat Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-sm">
+            <!-- Winrate -->
+            <div class="p-3 rounded bg-surface-container-low border border-outline-variant flex items-center justify-between gap-2">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Winrate</span>
+                <span id="stat-winrate" data-design-text-token="headline-lg" class="font-mono text-headline-lg text-on-surface tabular-nums">58.3%</span>
+                <div class="flex items-center gap-1 font-mono text-mono-sm text-secondary tabular-nums">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">arrow_circle_up</span>
+                  <span id="stat-wl">14W–10L</span>
+                </div>
+              </div>
+              <svg viewBox="0 0 80 36" class="w-20 h-9 shrink-0" aria-hidden="true">
+                <polyline points="2,28 16,24 30,26 44,15 58,18 78,8" fill="none" stroke="#4ADE80" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              </svg>
+            </div>
+
+            <!-- CS / min -->
+            <div class="p-3 rounded bg-surface-container-low border border-outline-variant flex items-center justify-between gap-2">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">CSM</span>
+                <span id="stat-csmin" data-design-text-token="headline-lg" class="font-mono text-headline-lg text-on-surface tabular-nums">8.4</span>
+                <div class="flex items-center gap-1 font-mono text-mono-sm text-secondary tabular-nums">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">arrow_circle_up</span>
+                  <span id="stat-csmin-sub">+0.6</span>
+                </div>
+              </div>
+              <svg viewBox="0 0 80 36" class="w-20 h-9 shrink-0" aria-hidden="true">
+                <polyline points="2,24 18,20 34,25 50,14 64,16 78,10" fill="none" stroke="#4ADE80" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              </svg>
+            </div>
+
+            <!-- DMG / min -->
+            <div class="p-3 rounded bg-surface-container-low border border-outline-variant flex items-center justify-between gap-2">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">DMG/min</span>
+                <span id="stat-dpm" data-design-text-token="headline-lg" class="font-mono text-headline-lg text-on-surface tabular-nums">842</span>
+                <div class="flex items-center gap-1 font-mono text-mono-sm text-secondary tabular-nums">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">arrow_circle_up</span>
+                  <span id="stat-dpm-sub">+48</span>
+                </div>
+              </div>
+              <svg viewBox="0 0 80 36" class="w-20 h-9 shrink-0" aria-hidden="true">
+                <polyline points="2,30 16,22 32,18 48,21 64,11 78,7" fill="none" stroke="#4ADE80" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              </svg>
+            </div>
+
+            <!-- Avg Kills / Game -->
+            <div class="p-3 rounded bg-surface-container-low border border-outline-variant flex items-center justify-between gap-2">
+              <div class="flex flex-col gap-0.5">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Avg Kills</span>
+                <span id="stat-kills" data-design-text-token="headline-lg" class="font-mono text-headline-lg text-on-surface tabular-nums">11.2</span>
+                <div class="flex items-center gap-1 font-mono text-mono-sm text-secondary tabular-nums">
+                  <span class="material-symbols-outlined text-body-sm" aria-hidden="true">arrow_circle_up</span>
+                  <span id="stat-kills-sub">+1.3</span>
+                </div>
+              </div>
+              <svg viewBox="0 0 80 36" class="w-20 h-9 shrink-0" aria-hidden="true">
+                <polyline points="2,26 18,28 34,17 50,20 64,12 78,9" fill="none" stroke="#4ADE80" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              </svg>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2-Column Studio: Winrate & Calculator (Left) + Notes (Right) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <!-- Left 7 cols: Champion Winrate Breakdown + Quick Match Logger -->
+          <section class="lg:col-span-7 flex flex-col gap-gutter-md">
+            <!-- Champion Winrate Table -->
+            <div class="rounded bg-surface-container-lowest border border-outline-variant overflow-hidden">
+              <div class="px-gutter-md py-3 border-b border-outline-variant flex items-center justify-between">
+                <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Champion Winrate &amp; Averages</h2>
+                <span id="champ-count-label" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-variant tabular-nums">24 games</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="border-b border-outline-variant text-label-sm text-on-surface-variant bg-surface-container-low">
+                      <th class="px-gutter-md py-2.5 font-body">Champion</th>
+                      <th class="px-3 py-2.5 font-body">Record</th>
+                      <th class="px-3 py-2.5 font-body">Winrate</th>
+                      <th class="px-3 py-2.5 font-body">CS/min</th>
+                      <th class="px-3 py-2.5 font-body">DPM</th>
+                      <th class="px-gutter-md py-2.5 font-body text-right">Avg Kills</th>
+                    </tr>
+                  </thead>
+                  <tbody id="champ-tbody" class="divide-y divide-outline-variant text-body-sm">
+                    <!-- Populated by renderDashboard() -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Log Match to Recalculate Averages -->
+            <form onsubmit="logMatch(event)" class="p-gutter-md rounded bg-surface-container-lowest border border-outline-variant flex flex-col gap-3">
+              <div class="flex items-center justify-between">
+                <h2 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Log Match</h2>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Updates winrate, CS/min, DPM &amp; avg kills</span>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                <select id="log-result" aria-label="Match result" class="px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                  <option value="W">Win</option>
+                  <option value="L">Loss</option>
+                </select>
+                <select id="log-champ" aria-label="Champion" class="px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                  <option value="Jhin">Jhin</option>
+                  <option value="Kai&#39;Sa">Kai&#39;Sa</option>
+                  <option value="Vayne">Vayne</option>
+                  <option value="Ezreal">Ezreal</option>
+                </select>
+                <input id="log-cs" type="number" min="0" placeholder="CS (280)" value="280" aria-label="Total CS" class="px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary tabular-nums">
+                <input id="log-dmg" type="number" min="0" placeholder="DMG (28000)" value="28000" aria-label="Total Damage" class="px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary tabular-nums">
+                <input id="log-kills" type="number" min="0" placeholder="Kills (11)" value="11" aria-label="Kills" class="px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary tabular-nums">
+                <input id="log-mins" type="number" min="1" placeholder="Min (32)" value="32" aria-label="Duration minutes" class="px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary tabular-nums">
+              </div>
+              <div class="flex items-center justify-end">
+                <button type="submit" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+                  <span data-design-text-token="label-lg" class="font-body text-label-lg">Add Game</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <!-- Right 5 cols: Onetricks.gg Build Opener -->
+          <aside class="lg:col-span-5 rounded bg-surface-container-lowest border border-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <h2 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Onetricks.gg Builds</h2>
+              </div>
+              <div class="flex items-center gap-1" role="group" aria-label="Filter saved builds by champion">
+                <button type="button" onclick="setBuildFilter(&#39;all&#39;)" id="bf-all" class="px-2 py-0.5 rounded-sm bg-surface-container-high text-on-surface border border-primary font-mono text-mono-sm">All</button>
+                <button type="button" onclick="setBuildFilter(&#39;Jhin&#39;)" id="bf-Jhin" class="px-2 py-0.5 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface">Jhin</button>
+                <button type="button" onclick="setBuildFilter(&#34;Kai&#39;Sa&#34;)" id="bf-Kai&#39;Sa" class="px-2 py-0.5 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface">Kai&#39;Sa</button>
+              </div>
+            </div>
+
+            <!-- Store Build from onetricks.gg -->
+            <form onsubmit="addBuild(event)" class="flex flex-col gap-2">
+              <div class="grid grid-cols-3 gap-2">
+                <select id="build-champ" aria-label="Champion" class="px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                  <option value="Jhin">Jhin</option>
+                  <option value="Kai&#39;Sa">Kai&#39;Sa</option>
+                  <option value="Vayne">Vayne</option>
+                  <option value="Ezreal">Ezreal</option>
+                </select>
+                <input id="build-title" type="text" placeholder="OneTrick / Rune (e.g. Fleet)" class="col-span-2 px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              </div>
+              <div class="flex items-center gap-2">
+                <input id="build-url" type="url" placeholder="https://www.onetricks.gg/champions/builds/Jhin" class="flex-1 px-2.5 py-1.5 rounded bg-surface-container-low border border-outline-variant font-mono text-mono-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors duration-state-change shrink-0">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">bookmark_add</span>
+                  <span data-design-text-token="label-lg" class="font-body text-label-lg">Save</span>
+                </button>
+              </div>
+            </form>
+
+            <!-- Saved Builds List -->
+            <div id="builds-list" class="flex flex-col gap-2">
+              <!-- Populated by renderBuilds() -->
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const championStats = [
+      { name: 'Jhin', icon: 'my_location', wins: 8, losses: 3, cs: 3201, dmg: 312400, kills: 145, mins: 363, queue: 'solo' },
+      { name: "Kai'Sa", icon: 'bolt', wins: 3, losses: 2, cs: 1290, dmg: 134500, kills: 55, mins: 155, queue: 'solo' },
+      { name: 'Vayne', icon: 'gps_fixed', wins: 2, losses: 1, cs: 837, dmg: 89100, kills: 42, mins: 94, queue: 'flex' },
+      { name: 'Ezreal', icon: 'flash_on', wins: 1, losses: 4, cs: 1345, dmg: 131500, kills: 27, mins: 182, queue: 'solo' }
+    ];
+
+    let currentQueue = 'all';
+    function setQueue(q) {
+      currentQueue = q;
+      ['all', 'solo', 'flex'].forEach(key => {
+        const btn = document.getElementById('q-' + key);
+        if (!btn) return;
+        btn.className = key === q
+          ? 'px-2.5 py-1 rounded-sm bg-surface-container-high text-on-surface border border-primary font-mono text-mono-sm'
+          : 'px-2.5 py-1 rounded-sm text-on-surface-variant hover:text-on-surface font-mono text-mono-sm';
+      });
+      renderDashboard();
+    }
+
+    function renderDashboard() {
+      const q = currentQueue;
+      const filtered = q === 'all' ? championStats : championStats.filter(c => c.queue === q);
+
+      let totalW = 0, totalL = 0, totalCs = 0, totalDmg = 0, totalKills = 0, totalMins = 0;
+      const tbody = document.getElementById('champ-tbody');
+      tbody.innerHTML = '';
+
+      filtered.forEach(c => {
+        const g = c.wins + c.losses;
+        const wr = g ? ((c.wins / g) * 100).toFixed(1) : '0.0';
+        const csm = c.mins ? (c.cs / c.mins).toFixed(1) : '0.0';
+        const dpm = c.mins ? Math.round(c.dmg / c.mins) : 0;
+        const avgK = g ? (c.kills / g).toFixed(1) : '0.0';
+
+        totalW += c.wins;
+        totalL += c.losses;
+        totalCs += c.cs;
+        totalDmg += c.dmg;
+        totalKills += c.kills;
+        totalMins += c.mins;
+
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-surface-container-low transition-colors';
+        tr.innerHTML = `
+          <td class="px-gutter-md py-2.5">
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant">
+                <span class="material-symbols-outlined text-body-sm" aria-hidden="true">${c.icon}</span>
+              </span>
+              <span class="font-semibold text-on-surface">${c.name}</span>
+            </div>
+          </td>
+          <td class="px-3 py-2.5 font-mono text-mono-sm text-on-surface-variant tabular-nums">${c.wins}W – ${c.losses}L</td>
+          <td class="px-3 py-2.5 font-mono text-mono-sm ${Number(wr) >= 50 ? 'text-secondary' : 'text-error'} tabular-nums">${wr}%</td>
+          <td class="px-3 py-2.5 font-mono text-mono-sm text-on-surface tabular-nums">${csm}</td>
+          <td class="px-3 py-2.5 font-mono text-mono-sm text-on-surface tabular-nums">${dpm}</td>
+          <td class="px-gutter-md py-2.5 font-mono text-mono-sm text-on-surface text-right tabular-nums">${avgK}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      const games = totalW + totalL;
+      const wr = games ? ((totalW / games) * 100).toFixed(1) : '0.0';
+      const csm = totalMins ? (totalCs / totalMins).toFixed(1) : '0.0';
+      const dpm = totalMins ? Math.round(totalDmg / totalMins) : 0;
+      const avgK = games ? (totalKills / games).toFixed(1) : '0.0';
+
+      document.getElementById('stat-winrate').textContent = wr + '%';
+      document.getElementById('stat-wl').textContent = totalW + 'W–' + totalL + 'L';
+      document.getElementById('stat-wl-header').textContent = totalW + 'W – ' + totalL + 'L · ' + wr + '% WR';
+      document.getElementById('stat-csmin').textContent = csm;
+      document.getElementById('stat-csmin-sub').textContent = (Number(csm) - 7.8 >= 0 ? '+' : '') + (Number(csm) - 7.8).toFixed(1);
+      document.getElementById('stat-dpm').textContent = dpm;
+      document.getElementById('stat-dpm-sub').textContent = (dpm - 794 >= 0 ? '+' : '') + (dpm - 794);
+      document.getElementById('stat-kills').textContent = avgK;
+      document.getElementById('stat-kills-sub').textContent = (Number(avgK) - 9.9 >= 0 ? '+' : '') + (Number(avgK) - 9.9).toFixed(1);
+      document.getElementById('champ-count-label').textContent = games + ' games';
+    }
+
+    function logMatch(e) {
+      e.preventDefault();
+      const res = document.getElementById('log-result').value;
+      const champName = document.getElementById('log-champ').value;
+      const cs = Math.max(0, Number(document.getElementById('log-cs').value) || 0);
+      const dmg = Math.max(0, Number(document.getElementById('log-dmg').value) || 0);
+      const kills = Math.max(0, Number(document.getElementById('log-kills').value) || 0);
+      const mins = Math.max(1, Number(document.getElementById('log-mins').value) || 30);
+
+      const target = championStats.find(c => c.name === champName);
+      if (target) {
+        if (res === 'W') target.wins += 1;
+        else target.losses += 1;
+        target.cs += cs;
+        target.dmg += dmg;
+        target.kills += kills;
+        target.mins += mins;
+      }
+      renderDashboard();
+    }
+
+    let buildFilter = 'all';
+    let savedBuilds = [
+      { id: 1, champ: 'Jhin', title: 'IKeepItTaco · Fleet · Collector → IE → RFC', url: 'https://www.onetricks.gg/champions/builds/Jhin' },
+      { id: 2, champ: "Kai'Sa", title: 'Lethal Tempo · Kraken → Guinsoo → Nashor', url: 'https://www.onetricks.gg/champions/builds/Kaisa' },
+      { id: 3, champ: 'Vayne', title: 'PtA · BORK → Guinsoo → Terminus', url: 'https://www.onetricks.gg/champions/builds/Vayne' }
+    ];
+    try {
+      const saved = localStorage.getItem('pulselol_builds');
+      if (saved) savedBuilds = JSON.parse(saved);
+    } catch (_) {}
+
+    function saveBuildsStorage() {
+      try { localStorage.setItem('pulselol_builds', JSON.stringify(savedBuilds)); } catch (_) {}
+    }
+
+    function setBuildFilter(champ) {
+      buildFilter = champ;
+      ['all', 'Jhin', "Kai'Sa"].forEach(c => {
+        const btn = document.getElementById('bf-' + c);
+        if (!btn) return;
+        const active = c === champ;
+        btn.className = active
+          ? 'px-2 py-0.5 rounded-sm bg-surface-container-high text-on-surface border border-primary font-mono text-mono-sm'
+          : 'px-2 py-0.5 rounded-sm bg-surface-container-lowest text-on-surface-variant border border-outline-variant font-mono text-mono-sm hover:text-on-surface';
+      });
+      renderBuilds();
+    }
+
+    function addBuild(e) {
+      e.preventDefault();
+      const champ = document.getElementById('build-champ').value;
+      const titleInput = document.getElementById('build-title');
+      const urlInput = document.getElementById('build-url');
+      const title = titleInput.value.trim() || (champ + ' OneTrick Build');
+      const url = urlInput.value.trim() || ('https://www.onetricks.gg/champions/builds/' + champ.replace("'", ''));
+      savedBuilds.unshift({ id: Date.now(), champ, title, url });
+      titleInput.value = '';
+      urlInput.value = '';
+      saveBuildsStorage();
+      renderBuilds();
+    }
+
+    function deleteBuild(id) {
+      savedBuilds = savedBuilds.filter(b => b.id !== id);
+      saveBuildsStorage();
+      renderBuilds();
+    }
+
+    function renderBuilds() {
+      const list = document.getElementById('builds-list');
+      const visible = buildFilter === 'all' ? savedBuilds : savedBuilds.filter(b => b.champ === buildFilter);
+      if (visible.length === 0) {
+        list.innerHTML = '<p class="text-body-sm text-on-surface-variant py-4 text-center">No saved builds for this champion yet.</p>';
+        return;
+      }
+      list.innerHTML = visible.map(b => `
+        <div class="p-3 rounded bg-surface-container-low border border-outline-variant flex items-center justify-between gap-3">
+          <div class="flex flex-col gap-1 min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="px-1.5 py-0.5 rounded-sm bg-surface-container-high text-on-surface-variant border border-outline-variant font-mono text-mono-sm">${b.champ}</span>
+              <span class="font-body text-body-sm text-on-surface font-semibold truncate">${b.title}</span>
+            </div>
+            <span class="font-mono text-mono-sm text-on-surface-variant truncate">${b.url}</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <a href="${b.url}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-sm bg-surface-container-high border border-outline-variant text-on-surface hover:border-primary font-mono text-mono-sm transition-colors">
+              <span class="material-symbols-outlined text-body-sm" aria-hidden="true">open_in_new</span>
+              <span>Open</span>
+            </a>
+            <button type="button" onclick="deleteBuild(${b.id})" aria-label="Delete build" class="text-on-surface-variant hover:text-error transition-colors">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    renderDashboard();
+    renderBuilds();
+
+    (function initSidebarSnow() {
+      const canvas = document.getElementById('sidebar-snow-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      const flakes = Array.from({ length: 48 }, (_, i) => ({
+        x: ((i * 37) % w) + Math.random() * 8,
+        y: Math.random() * h,
+        r: 0.65 + Math.random() * 1.25,
+        vy: 0.28 + Math.random() * 0.45,
+        vx: (Math.random() - 0.5) * 0.14,
+        alpha: 0.25 + Math.random() * 0.65,
+        sway: 0.18 + Math.random() * 0.25,
+        phase: Math.random() * Math.PI * 2
+      }));
+      let t = 0;
+      function drawFrame(advance) {
+        ctx.clearRect(0, 0, w, h);
+        for (const f of flakes) {
+          if (advance) {
+            f.y += f.vy;
+            f.x += f.vx + Math.sin(t * 0.018 + f.phase) * f.sway;
+            if (f.y > h + 2) { f.y = -2; f.x = Math.random() * w; }
+            if (f.x < -2) f.x = w + 2;
+            if (f.x > w + 2) f.x = -2;
+          }
+          const topFade = Math.min(1, Math.max(0, f.y / 38));
+          const bottomFade = f.y > h - 22 ? Math.max(0, (h - f.y) / 22) : 1;
+          ctx.fillStyle = `rgba(241, 245, 249, ${(f.alpha * topFade * bottomFade).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        t++;
+      }
+      drawFrame(false);
+      function tick() {
+        drawFrame(true);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })();
+  </script>
+
+
+</body></html>
