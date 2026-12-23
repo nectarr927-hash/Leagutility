@@ -1,29 +1,19 @@
-# Leagutility C/C++ OBS Studio Fork Sidecar
+# Leagutility Native Recording Engine (`obs-sidecar`)
 
-This folder provides a minimal **GPLv2** C++17 sidecar template (`leagutility-obs-sidecar.exe`) that connects to the Tauri + Rust core in `src-tauri/`.
+`obs-sidecar` is Leagutility's headless recording daemon built on **`libobs`** (from a lightweight fork/configuration of OBS Studio) for Windows 10/11.
 
-## How it integrates
+## What It Captures
+- **Video**: `game_capture` DX11/DX12 hook targeting `League of Legends.exe` (with `monitor_capture` fallback when in the League Client/lobby).
+- **Audio**: `wasapi_output_capture` (game + system audio) and optional `wasapi_input_capture` (microphone).
+- **Hardware Encoding**: Auto-selects `jim_nvenc` (NVIDIA NVENC) -> `h264_texture_amf` (AMD AMF) -> `obs_qsv11` (Intel QuickSync) -> `obs_x264` fallback.
+- **Full Matches + Clips**: Writes fragmented MP4 full-match recordings and keeps a rolling RAM Replay Buffer (`SaveReplayBuffer`) for instant 30s–60s highlight clips.
 
-1. On launch, the Rust core checks if `127.0.0.1:4455` is already serving OBS WebSocket v5 (for example, regular OBS Studio or your custom OBS fork with `obs-websocket` enabled).
-2. If nothing is listening, it automatically launches `leagutility-obs-sidecar.exe` placed next to `leagutility.exe` (with zero shell invocation) and shuts it down cleanly on exit.
-3. When League's local client (`127.0.0.1:2999`) enters a match, Rust sends `StartRecord` over loopback WebSocket v5, and `StopRecord` when the match finishes.
-
-## Compiling against your `obs-studio` fork on Windows
-
-Prerequisites: **Visual Studio 2022 C++ Build Tools**, **CMake 3.22+**, and a compiled checkout of your open-source `obs-studio` fork (e.g., `C:\src\obs-studio`).
-
-```bat
-cmake -S obs-sidecar -B obs-sidecar\build ^
-  -DWITH_LIBOBS=ON ^
-  -DLIBOBS_INCLUDE_DIR=C:\src\obs-studio\libobs ^
-  -DLIBOBS_LIBRARY=C:\src\obs-studio\build_x64\libobs\Release\obs.lib
-cmake --build obs-sidecar\build --config Release
+## Option A: Build Against Your OBS Studio Fork SDK (C++)
+```powershell
+cmake -S obs-sidecar -B obs-sidecar/build -DLIBOBS_ROOT="C:\path\to\obs-studio-sdk"
+cmake --build obs-sidecar/build --config Release
+copy obs-sidecar\build\Release\leagutility-obs-sidecar.exe src-tauri\binaries\
 ```
 
-Copy `obs-sidecar\build\Release\leagutility-obs-sidecar.exe` (along with the required `libobs` DLLs/plugins from your fork build) next to `leagutility.exe`.
-
-> **Alternative (fastest start):** Any standard or forked **OBS Studio** desktop build with `obs-websocket` enabled (*Tools → WebSocket Server Settings*, port `4455`) works out of the box with no extra compilation required.
-
-## Licensing
-
-OBS Studio / `libobs` is licensed under **GPLv2-or-later**. Keeping the recorder in a separate sidecar process isolates the C/C++ fork cleanly; if you redistribute the compiled OBS fork binaries, be sure to comply with the GPLv2 source-disclosure terms.
+## Option B: Isolated Headless OBS Engine Setup (Windows)
+Run `powershell -ExecutionPolicy Bypass -File scripts\setup-obs-sidecar.ps1` (or click **Install Native Engine** inside `Settings -> Recording & Storage` in the desktop app) to provision an isolated portable `obs-engine` profile in `%AppData%\Leagutility\obs-engine` configured strictly for background headless League capture + WebSocket v5 (`127.0.0.1:4455`) + Replay Buffer + Hardware NVENC/AMF/QSV encoding.

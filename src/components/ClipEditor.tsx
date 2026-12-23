@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Film,
+  Loader2,
   Pause,
   Play,
+  Plus,
+  Scissors,
   Send,
   Settings,
   Video,
@@ -24,6 +29,13 @@ interface ClipEditorProps {
   onToggleRecording: () => void;
   onOpenSettings: () => void;
   onDownloadVod: (vod: LocalVodMeta) => void;
+  onExportNativeClip?: (
+    vod: LocalVodMeta,
+    startSec: number,
+    endSec: number,
+    title: string
+  ) => Promise<void>;
+  exportingClip?: boolean;
   onBackToReplay: () => void;
   onSendClip: (title: string, channel: string, description: string) => Promise<void>;
   onNotify: (msg: string) => void;
@@ -56,6 +68,8 @@ export function ClipEditor({
   onToggleRecording,
   onOpenSettings,
   onDownloadVod,
+  onExportNativeClip,
+  exportingClip,
   onBackToReplay,
   onSendClip,
   onNotify,
@@ -65,12 +79,13 @@ export function ClipEditor({
     activeVod?.title ?? match?.clipTitle ?? 'Gameplay Clip'
   );
   const [selectedCategories, setSelectedCategories] = useState<Set<EventCategory>>(
-    () => new Set(['kills', 'baron'])
+    () => new Set(['kills', 'baron', 'dragon'])
   );
   const [trimInPct, setTrimInPct] = useState(0);
   const [trimOutPct, setTrimOutPct] = useState(100);
   const [playheadPct, setPlayheadPct] = useState(0);
   const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [activeEventId, setActiveEventId] = useState<string | null>(null);
   const [activeEventLabel, setActiveEventLabel] = useState('Full clip');
   const [isPlaying, setIsPlaying] = useState(false);
   const [sending, setSending] = useState(false);
@@ -88,6 +103,7 @@ export function ClipEditor({
     setTrimOutPct(100);
     setPlayheadPct(0);
     setVideoDurationSec(activeVod?.durationSec ?? 0);
+    setActiveEventId(match?.events[0]?.id ?? null);
     setActiveEventLabel(activeVod ? activeVod.title : match?.events[0]?.label ?? 'Full clip');
     setPatchedReel(null);
     setIsPlaying(false);
@@ -101,11 +117,25 @@ export function ClipEditor({
     setChannel(defaultChannel);
   }, [defaultChannel]);
 
-  const events = match?.events ?? [];
   const totalDurationSec =
     videoUrl && videoDurationSec > 0
       ? videoDurationSec
       : activeVod?.durationSec ?? match?.durationSeconds ?? 0;
+
+  const events: TimelineEvent[] = useMemo(() => {
+    return [
+      ...(match?.events ?? []),
+      ...(activeVod?.bookmarks ?? []).map((sec, idx) => ({
+        id: `bm-${activeVod?.id}-${sec}-${idx}`,
+        time: formatSeconds(sec),
+        seconds: sec,
+        pct: Math.min(98, Math.max(2, Math.round((sec / Math.max(1, totalDurationSec)) * 100))),
+        category: 'bookmark' as const,
+        shortLabel: `${formatSeconds(sec)} Mark`,
+        label: `F9 highlight mark at ${formatSeconds(sec)}`,
+      })),
+    ].sort((a, b) => a.seconds - b.seconds);
+  }, [match?.events, activeVod?.bookmarks, activeVod?.id, totalDurationSec]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<EventCategory, number> = {
@@ -134,12 +164,14 @@ export function ClipEditor({
   const playheadSeconds = Math.round((playheadPct / 100) * totalDurationSec);
   const totalDurationLabel = formatSeconds(totalDurationSec);
 
+  const activeHighlightIndex = matchedEvents.findIndex((e) => e.id === activeEventId);
+
   if (!match && !activeVod) {
     return (
       <div className="flex-1 flex flex-col min-w-0">
         <main className="flex-1 w-full px-6 py-12 flex items-center justify-center">
-          <div className="max-w-md w-full rounded-md bg-surface-container-lowest border border-outline-variant p-8 flex flex-col items-center text-center gap-3">
-            <span className="inline-flex items-center justify-center w-12 h-12 rounded-md bg-surface-container-low border border-outline-variant text-on-surface-variant">
+          <div className="max-w-md w-full rounded-lg bg-surface-container-lowest border border-outline-variant p-8 flex flex-col items-center text-center gap-3">
+            <span className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface-variant">
               <Film className="w-6 h-6" aria-hidden="true" />
             </span>
             <h1 className="font-headline text-[18px] font-bold text-on-surface">
@@ -152,7 +184,7 @@ export function ClipEditor({
               <button
                 type="button"
                 onClick={onToggleRecording}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container text-[13px] font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container text-[13px] font-semibold cursor-pointer"
               >
                 <Video className="w-4 h-4" aria-hidden="true" />
                 <span>{isRecording ? 'Stop Recording (F8)' : 'Record Screen (F8)'}</span>
@@ -160,7 +192,7 @@ export function ClipEditor({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[13px] font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[13px] font-semibold cursor-pointer"
               >
                 <Settings className="w-4 h-4" aria-hidden="true" />
                 <span>Discord Settings</span>
@@ -175,7 +207,7 @@ export function ClipEditor({
   const handleTogglePlay = async () => {
     const vid = videoRef.current;
     if (!videoUrl || !vid) {
-      onNotify('Record a local WebM video first to preview clip playback.');
+      onNotify('Select or record a local video first to preview clip playback.');
       return;
     }
     if (vid.paused) {
@@ -206,12 +238,24 @@ export function ClipEditor({
   };
 
   const handleJumpEvent = (ev: TimelineEvent) => {
+    setActiveEventId(ev.id);
     setPlayheadPct(ev.pct);
     setActiveEventLabel(ev.label);
+    const inVal = Math.max(0, ev.pct - 3);
+    const outVal = Math.min(100, Math.max(inVal + 4, ev.pct + 3));
+    setTrimInPct(inVal);
+    setTrimOutPct(outVal);
     const vid = videoRef.current;
     if (videoUrl && vid && Number.isFinite(vid.duration) && vid.duration > 0) {
       vid.currentTime = (ev.pct / 100) * vid.duration;
     }
+  };
+
+  const handleStepClip = (delta: number) => {
+    if (matchedEvents.length === 0) return;
+    const base = activeHighlightIndex >= 0 ? activeHighlightIndex : 0;
+    const nextIdx = (base + delta + matchedEvents.length) % matchedEvents.length;
+    handleJumpEvent(matchedEvents[nextIdx]);
   };
 
   const handleCreateHighlight = () => {
@@ -251,129 +295,151 @@ export function ClipEditor({
     }
   };
 
+  const isWin = match ? match.result === 'Victory' : true;
+
   return (
     <div className="flex-1 flex flex-col min-w-0">
-      <main className="flex-1 w-full px-6 py-6 pb-20 flex flex-col gap-6 max-w-[1440px]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
+      {/* Compact Header */}
+      <header className="px-5 py-3 border-b border-outline-variant flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onBackToReplay}
+            aria-label="Back to Match Replay"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <div className="flex flex-col min-w-0">
+            <h1 className="font-headline text-[17px] leading-[22px] tracking-tight font-bold text-on-surface truncate">
+              {match ? match.queue : 'Clip Editor'} · {clipTitle}
+            </h1>
+            <p className="text-[12px] text-on-surface-variant tabular-nums truncate">
+              {match && (
+                <>
+                  <span className={isWin ? 'text-win font-medium' : 'text-loss font-medium'}>
+                    {match.result}
+                  </span>
+                  {' · '}
+                  {match.champion}
+                  {' · '}
+                </>
+              )}
+              <span className="font-mono">
+                {formatSeconds(inSeconds)} to {formatSeconds(outSeconds)} ({formatSeconds(selectedDurationSec)})
+              </span>
+              {activeVod ? ` · ${activeVod.resolution} ${activeVod.fps}fps` : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {activeVod && activeVod.nativeFileName && onExportNativeClip ? (
             <button
               type="button"
-              onClick={onBackToReplay}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors text-[13px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+              disabled={Boolean(exportingClip) || selectedDurationSec <= 0}
+              onClick={() =>
+                void onExportNativeClip(activeVod, inSeconds, outSeconds, clipTitle)
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-50 transition-colors text-[12px] font-semibold cursor-pointer whitespace-nowrap"
             >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Match Replay</span>
+              {exportingClip ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>{exportingClip ? 'Exporting Clip…' : 'Save Trimmed Clip'}</span>
             </button>
-            <div className="flex flex-col min-w-0">
-              <h1 className="font-headline text-[24px] leading-[30px] tracking-tight font-bold text-on-surface truncate">
-                Clip Editor · {clipTitle}
-              </h1>
-              <p className="font-mono text-[12px] text-on-surface-variant tabular-nums truncate">
-                {formatSeconds(inSeconds)} to {formatSeconds(outSeconds)} ({formatSeconds(selectedDurationSec)})
-                {activeVod ? ` · ${activeVod.resolution} ${activeVod.fps}fps · ${formatBytes(activeVod.sizeBytes)}` : ''}
-              </p>
-            </div>
-          </div>
-
+          ) : null}
           {activeVod && (
             <button
               type="button"
               onClick={() => onDownloadVod(activeVod)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md bg-surface-container-lowest text-on-surface border border-outline-variant hover:bg-surface-container-low transition-colors text-[13px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary transition-colors text-[12px] font-semibold cursor-pointer whitespace-nowrap"
             >
-              <Download className="w-4 h-4" aria-hidden="true" />
-              <span>Download Recording</span>
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Download</span>
             </button>
           )}
         </div>
+      </header>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <main className="flex-1 w-full px-5 py-4 pb-16 max-w-[1600px]">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left 8 cols */}
-          <section className="lg:col-span-8 flex flex-col gap-4">
-            <article className="rounded-md bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
-              <div className="relative bg-surface-dim aspect-[16/9] max-h-[440px] w-full overflow-hidden flex items-center justify-center">
+          <section className="lg:col-span-8 flex flex-col gap-3">
+            <article className="rounded-lg bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
+              {/* Video Viewport */}
+              <div className="relative bg-black aspect-video max-h-[450px] w-full overflow-hidden flex items-center justify-center">
                 {videoUrl ? (
-                  <video
-                    ref={videoRef}
-                    src={videoUrl}
-                    playsInline
-                    onLoadedMetadata={(e) => {
-                      const d = e.currentTarget.duration;
-                      if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
-                    }}
-                    onTimeUpdate={(e) => {
-                      const v = e.currentTarget;
-                      if (!Number.isFinite(v.duration) || v.duration <= 0) return;
-                      const pct = (v.currentTime / v.duration) * 100;
-                      setPlayheadPct(pct);
-                      // Loop strictly between trimInPct and trimOutPct
-                      if (pct >= trimOutPct) {
-                        v.currentTime = (trimInPct / 100) * v.duration;
-                      }
-                    }}
-                    onPlay={() => setIsPlaying(true)}
-                    onPause={() => setIsPlaying(false)}
-                    onEnded={() => setIsPlaying(false)}
-                    onClick={() => void handleTogglePlay()}
-                    className="w-full h-full object-contain bg-black cursor-pointer"
-                  />
+                  <>
+                    <video
+                      ref={videoRef}
+                      src={videoUrl}
+                      playsInline
+                      onLoadedMetadata={(e) => {
+                        const d = e.currentTarget.duration;
+                        if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
+                      }}
+                      onTimeUpdate={(e) => {
+                        const v = e.currentTarget;
+                        if (!Number.isFinite(v.duration) || v.duration <= 0) return;
+                        const pct = (v.currentTime / v.duration) * 100;
+                        setPlayheadPct(pct);
+                        if (pct >= trimOutPct) {
+                          v.currentTime = (trimInPct / 100) * v.duration;
+                        }
+                      }}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => setIsPlaying(false)}
+                      onEnded={() => setIsPlaying(false)}
+                      onClick={() => void handleTogglePlay()}
+                      className="w-full h-full object-contain bg-black cursor-pointer"
+                    />
+                    {!isPlaying && (
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePlay()}
+                        aria-label="Play clip loop"
+                        className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-primary/90 transition-colors cursor-pointer"
+                      >
+                        <Play className="w-6 h-6 fill-current ml-0.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <div className="p-8 flex flex-col items-center justify-center text-center gap-3">
                     <Film className="w-10 h-10 text-on-surface-variant" aria-hidden="true" />
                     <p className="text-[13px] text-on-surface-variant max-w-sm">
-                      No local WebM video selected yet. Start a screen capture to loop and trim real footage.
+                      No local recording selected yet. Start a capture to loop and trim real footage.
                     </p>
                     <button
                       type="button"
                       onClick={onToggleRecording}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-primary text-on-primary text-[12px] font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-on-primary text-[12px] font-semibold cursor-pointer"
                     >
                       <Video className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{isRecording ? 'Stop Recording (F8)' : 'Record Screen (F8)'}</span>
+                      <span>{isRecording ? 'Stop Recording (F8)' : 'Record Match (F8)'}</span>
                     </button>
                   </div>
                 )}
 
                 <div className="absolute bottom-3 left-3 px-2.5 py-1 rounded bg-surface-dim/90 text-on-surface border border-outline-variant font-mono text-[11px] font-medium tabular-nums backdrop-blur-sm pointer-events-none">
-                  IN {formatSeconds(inSeconds)} · OUT {formatSeconds(outSeconds)} · {formatSeconds(selectedDurationSec)}
+                  IN {formatSeconds(inSeconds)} · OUT {formatSeconds(outSeconds)} ·{' '}
+                  {formatSeconds(selectedDurationSec)}
                 </div>
               </div>
 
-              <div className="p-4 flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleTogglePlay()}
-                      aria-label={isPlaying ? 'Pause clip loop' : 'Play clip loop'}
-                      className="inline-flex items-center justify-center w-9 h-9 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors cursor-pointer"
-                    >
-                      {isPlaying ? (
-                        <Pause className="w-4 h-4 fill-current" aria-hidden="true" />
-                      ) : (
-                        <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
-                      )}
-                    </button>
-                    <span className="font-mono text-[13px] font-medium text-on-surface tabular-nums">
-                      {formatSeconds(playheadSeconds)} / {totalDurationLabel}
-                    </span>
-                    <span className="font-mono text-[12px] text-on-surface-variant truncate">
-                      {activeEventLabel}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[12px] text-on-surface-variant tabular-nums">
-                    Selected {formatSeconds(selectedDurationSec)}
-                  </span>
-                </div>
-
-                {/* Trim Track */}
+              {/* Event Strip + Purple-Bordered Trim Timeline + Controls */}
+              <div className="p-4 border-t border-outline-variant flex flex-col gap-3">
+                {/* Purple-Bordered Trim Range Track */}
                 <div
                   className="relative h-14 rounded-md bg-surface-container-low border border-outline-variant flex items-center px-3"
                   aria-label="Clip trim timeline"
                 >
-                  <div className="w-full h-6 rounded bg-surface-container relative">
+                  <div className="w-full h-8 rounded bg-surface-container relative">
                     <div
-                      className="absolute top-0 bottom-0 bg-primary-tint border-x-2 border-primary pointer-events-none"
+                      className="absolute top-0 bottom-0 bg-primary-tint/80 border-x-4 border-primary-container rounded-sm pointer-events-none"
                       style={{
                         left: `${trimInPct}%`,
                         right: `${100 - trimOutPct}%`,
@@ -386,13 +452,19 @@ export function ClipEditor({
                     {events.map((ev) => {
                       const isMatch =
                         selectedCategories.size === 0 || selectedCategories.has(ev.category);
+                      const badgeColor =
+                        ev.category === 'deaths'
+                          ? 'border-loss/70 text-loss bg-loss/15'
+                          : ev.category === 'kills'
+                            ? 'border-win/70 text-win bg-win/15'
+                            : 'border-outline-variant text-on-surface-variant bg-surface-container-high';
                       return (
                         <button
                           key={ev.id}
                           type="button"
                           title={`${ev.shortLabel} — ${ev.label}`}
                           onClick={() => handleJumpEvent(ev)}
-                          className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-surface-container-high border border-outline-variant flex items-center justify-center hover:scale-110 transition-all cursor-pointer z-20 ${
+                          className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full border flex items-center justify-center hover:scale-110 transition-all cursor-pointer z-20 ${badgeColor} ${
                             isMatch ? 'opacity-100' : 'opacity-25'
                           }`}
                           style={{ left: `${ev.pct}%` }}
@@ -404,9 +476,76 @@ export function ClipEditor({
                   </div>
                 </div>
 
+                {/* Transport & Segment Controls Row */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePlay()}
+                      aria-label={isPlaying ? 'Pause clip loop' : 'Play clip loop'}
+                      className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors cursor-pointer shrink-0"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-4 h-4 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
+                      )}
+                    </button>
+                    <span className="font-mono text-[12px] font-medium text-on-surface tabular-nums shrink-0">
+                      {formatSeconds(playheadSeconds)} / {totalDurationLabel}
+                    </span>
+                    <span className="font-mono text-[11px] text-on-surface-variant truncate">
+                      {activeEventLabel}
+                    </span>
+                  </div>
+
+                  {matchedEvents.length > 0 && (
+                    <div className="flex items-center gap-1.5 font-mono text-[12px] text-on-surface tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => handleStepClip(-1)}
+                        aria-label="Previous highlight"
+                        className="p-1 rounded hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                      <span>
+                        Clip {activeHighlightIndex >= 0 ? activeHighlightIndex + 1 : 1} of{' '}
+                        {matchedEvents.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleStepClip(1)}
+                        aria-label="Next highlight"
+                        className="p-1 rounded hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                      {formatSeconds(inSeconds)} to {formatSeconds(outSeconds)} (
+                      {formatSeconds(selectedDurationSec)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCreateHighlight}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Plan Highlight</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Trim In / Out Range Sliders */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] font-mono text-on-surface-variant">
                   <label className="flex items-center gap-2">
-                    <span className="w-16 shrink-0 tabular-nums">IN {formatSeconds(inSeconds)}</span>
+                    <span className="w-16 shrink-0 tabular-nums">
+                      IN {formatSeconds(inSeconds)}
+                    </span>
                     <input
                       type="range"
                       min={0}
@@ -418,7 +557,8 @@ export function ClipEditor({
                         if (playheadPct < v) {
                           setPlayheadPct(v);
                           if (videoRef.current && Number.isFinite(videoRef.current.duration)) {
-                            videoRef.current.currentTime = (v / 100) * videoRef.current.duration;
+                            videoRef.current.currentTime =
+                              (v / 100) * videoRef.current.duration;
                           }
                         }
                       }}
@@ -426,7 +566,9 @@ export function ClipEditor({
                     />
                   </label>
                   <label className="flex items-center gap-2">
-                    <span className="w-16 shrink-0 tabular-nums">OUT {formatSeconds(outSeconds)}</span>
+                    <span className="w-16 shrink-0 tabular-nums">
+                      OUT {formatSeconds(outSeconds)}
+                    </span>
                     <input
                       type="range"
                       min={Math.min(100, trimInPct + 2)}
@@ -438,7 +580,8 @@ export function ClipEditor({
                         if (playheadPct > v) {
                           setPlayheadPct(v);
                           if (videoRef.current && Number.isFinite(videoRef.current.duration)) {
-                            videoRef.current.currentTime = (v / 100) * videoRef.current.duration;
+                            videoRef.current.currentTime =
+                              (v / 100) * videoRef.current.duration;
                           }
                         }
                       }}
@@ -446,145 +589,202 @@ export function ClipEditor({
                     />
                   </label>
                 </div>
-              </div>
 
-              {events.length > 0 && (
-                <div className="px-4 py-3 bg-surface-container-low border-t border-outline-variant flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div
-                      className="flex flex-wrap items-center gap-1.5"
-                      role="group"
-                      aria-label="Filter match event markers"
-                    >
-                      {CATEGORY_ORDER.map(({ key, label }) => {
-                        const isOn = selectedCategories.has(key);
-                        const count = categoryCounts[key];
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            aria-pressed={isOn}
-                            onClick={() => toggleCategory(key)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border font-mono text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                              isOn
-                                ? 'bg-surface-container-high text-on-surface border-primary'
-                                : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant hover:text-on-surface'
-                            }`}
-                          >
-                            <EventIcon category={key} className="w-3 h-3" />
-                            <span>
-                              {label} ({count})
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleCreateHighlight}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors text-[12px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      <Film className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Plan Highlight</span>
-                    </button>
+                {patchedReel && (
+                  <div className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] text-on-surface tabular-nums break-words">
+                      {patchedReel.segments}
+                    </span>
+                    <span className="font-mono text-[11px] text-win tabular-nums shrink-0">
+                      ~{patchedReel.duration}
+                    </span>
                   </div>
-
-                  {patchedReel && (
-                    <div className="p-2.5 rounded-md bg-surface-container-lowest border border-outline-variant flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] text-on-surface tabular-nums break-words">
-                        {patchedReel.segments}
-                      </span>
-                      <span className="font-mono text-[11px] text-secondary tabular-nums shrink-0">
-                        ~{patchedReel.duration}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
             </article>
           </section>
 
-          {/* Right 4 cols: Discord Publisher */}
-          <aside className="lg:col-span-4 bg-surface-container-lowest border border-outline-variant rounded-md p-6 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-headline text-[18px] font-semibold text-on-surface">
-                Discord Webhook
-              </h2>
+          {/* Right 4 cols: Highlights & Discord Dock */}
+          <aside className="lg:col-span-4 rounded-lg bg-surface-container-lowest border border-outline-variant flex flex-col">
+            <div className="px-4 py-3 border-b border-outline-variant flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="font-headline text-[14px] font-semibold text-on-surface">
+                  Highlights
+                </h2>
+                <span className="font-mono text-[12px] text-on-surface-variant tabular-nums">
+                  {matchedEvents.length}
+                </span>
+              </div>
               <span
-                className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
-                  webhookConfigured
-                    ? 'bg-secondary-container text-on-secondary-container'
-                    : 'bg-surface-container-high text-on-surface-variant'
+                className={`text-[11px] font-mono ${
+                  webhookConfigured ? 'text-secondary' : 'text-on-surface-variant'
                 }`}
               >
-                {webhookConfigured ? 'Configured' : 'Not set'}
+                {webhookConfigured ? 'Discord ready' : 'Webhook not set'}
               </span>
             </div>
 
-            {!webhookConfigured && (
-              <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant text-[12px] text-on-surface-variant flex flex-col gap-2">
-                <p>Add your Discord channel webhook URL in Settings to send real embeds.</p>
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="self-start inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-container-high border border-outline-variant text-on-surface hover:border-primary text-[11px] font-semibold cursor-pointer"
-                >
-                  <Settings className="w-3 h-3" aria-hidden="true" />
-                  <span>Open Settings</span>
-                </button>
+            {/* Event Category Checkboxes (matching Screenshot 10) */}
+            <div className="px-4 py-3 border-b border-outline-variant flex flex-col gap-2">
+              <span className="text-[12px] font-semibold text-on-surface-variant">
+                From events
+              </span>
+              <div className="flex flex-col gap-1">
+                {CATEGORY_ORDER.map(({ key, label }) => {
+                  const isOn = selectedCategories.has(key);
+                  const count = categoryCounts[key];
+                  return (
+                    <label
+                      key={key}
+                      className="flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded hover:bg-surface-container-low transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isOn}
+                          onChange={() => toggleCategory(key)}
+                          className="w-3.5 h-3.5 rounded accent-primary cursor-pointer"
+                        />
+                        <EventIcon
+                          category={key}
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            key === 'deaths'
+                              ? 'text-loss'
+                              : key === 'kills'
+                                ? 'text-win'
+                                : 'text-primary-container'
+                          }`}
+                        />
+                        <span className="text-[12px] text-on-surface font-medium truncate">
+                          {label}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[12px] text-on-surface-variant tabular-nums">
+                        {count}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
-            )}
-
-            <label className="flex flex-col gap-1.5">
-              <span className="text-[13px] font-semibold text-on-surface">Label / Channel</span>
-              <select
-                value={channel}
-                onChange={(e) => setChannel(e.target.value)}
-                className="w-full px-3 py-2 rounded-md bg-surface-container-low border border-outline-variant text-[13px] text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
-              >
-                {DISCORD_CHANNELS.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1.5">
-              <span className="text-[13px] font-semibold text-on-surface">Clip title</span>
-              <input
-                type="text"
-                value={clipTitle}
-                onChange={(e) => setClipTitle(e.target.value)}
-                className="w-full px-3 py-2 rounded-md bg-surface-container-low border border-outline-variant text-[13px] text-on-surface focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
-              />
-            </label>
-
-            <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-on-surface-variant">
-                  Embed preview
-                </span>
-                <span className="font-mono text-[11px] text-on-primary-tint">{channel}</span>
-              </div>
-              <p className="font-headline text-[15px] font-semibold text-on-surface break-words">
-                {clipTitle || 'Untitled clip'}
-              </p>
-              <p className="font-mono text-[11px] text-on-surface-variant tabular-nums whitespace-pre-line">
-                {embedDescription || 'No match metadata attached'}
-              </p>
             </div>
 
-            <button
-              type="button"
-              disabled={sending || !webhookConfigured}
-              onClick={() => void handleSend()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-discord text-on-discord hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity text-[13px] font-semibold cursor-pointer"
-            >
-              <Send className="w-4 h-4" aria-hidden="true" />
-              <span>{sending ? 'Sending…' : 'Send to Discord'}</span>
-            </button>
+            {/* Numbered Highlight Segments List */}
+            <div className="px-4 py-3 border-b border-outline-variant flex flex-col gap-2">
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-semibold text-on-surface">
+                  {matchedEvents.length} {matchedEvents.length === 1 ? 'clip' : 'clips'}
+                </span>
+                <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                  {formatSeconds(selectedDurationSec)} selected
+                </span>
+              </div>
+
+              {matchedEvents.length === 0 ? (
+                <p className="text-[12px] text-on-surface-variant py-4 text-center">
+                  Select an event category above to populate highlight clips.
+                </p>
+              ) : (
+                <div className="max-h-52 overflow-y-auto flex flex-col gap-1 pr-0.5">
+                  {matchedEvents.map((ev, index) => {
+                    const selected = ev.id === activeEventId;
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() => handleJumpEvent(ev)}
+                        className={`w-full px-2.5 py-2 rounded-md flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-primary-tint ring-1 ring-primary/40 text-on-surface'
+                            : 'hover:bg-surface-container-low text-on-surface'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="font-mono text-[11px] text-on-surface-variant tabular-nums w-4 shrink-0">
+                            {index + 1}
+                          </span>
+                          <EventIcon
+                            category={ev.category}
+                            className={`w-4 h-4 shrink-0 ${
+                              ev.category === 'deaths'
+                                ? 'text-loss'
+                                : ev.category === 'kills'
+                                  ? 'text-win'
+                                  : 'text-primary-container'
+                            }`}
+                          />
+                          <div className="flex flex-col min-w-0 leading-tight">
+                            <span className="text-[12px] font-medium truncate">
+                              {ev.label}
+                            </span>
+                            <span className="font-mono text-[10px] text-on-surface-variant tabular-nums">
+                              at {ev.time}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="font-mono text-[11px] text-on-surface-variant tabular-nums shrink-0">
+                          0:08
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Title + Channel + Send to Discord CTA */}
+            <div className="p-4 flex flex-col gap-3">
+              {!webhookConfigured && (
+                <div className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant text-[11px] text-on-surface-variant flex items-center justify-between gap-2">
+                  <span>Add a Discord webhook URL in Settings to send.</span>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="px-2 py-1 rounded bg-surface-container-high text-on-surface font-semibold hover:text-primary shrink-0 cursor-pointer"
+                  >
+                    Settings
+                  </button>
+                </div>
+              )}
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-on-surface-variant">
+                  Clip title
+                </span>
+                <input
+                  type="text"
+                  value={clipTitle}
+                  onChange={(e) => setClipTitle(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-md bg-surface-container-low border border-outline-variant text-[13px] text-on-surface focus:border-primary focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-on-surface-variant">
+                  Discord channel
+                </span>
+                <select
+                  value={channel}
+                  onChange={(e) => setChannel(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-md bg-surface-container-low border border-outline-variant text-[12px] text-on-surface focus:border-primary focus:outline-none cursor-pointer"
+                >
+                  {DISCORD_CHANNELS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <button
+                type="button"
+                disabled={sending || !webhookConfigured}
+                onClick={() => void handleSend()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-[13px] font-semibold cursor-pointer"
+              >
+                <Send className="w-4 h-4" aria-hidden="true" />
+                <span>{sending ? 'Sending…' : 'Send to Discord'}</span>
+              </button>
+            </div>
           </aside>
         </div>
       </main>

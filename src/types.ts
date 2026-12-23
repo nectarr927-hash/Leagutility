@@ -1,4 +1,6 @@
-import type { TimelineCsPoint } from './shared/riotTypes';
+import type { EncoderOption, TimelineCsPoint } from './shared/riotTypes';
+
+export type { EncoderOption };
 
 export type ViewId = 'library' | 'replay' | 'clips' | 'account' | 'settings';
 
@@ -113,15 +115,27 @@ export interface LocalVodMeta {
   matchId?: string;
   pinned?: boolean;
   bookmarks?: number[];
+  nativeFileName?: string;
+  isClip?: boolean;
+  champion?: string;
+  kda?: string;
+  result?: string;
 }
 
 export interface ObsStatusSnapshot {
   available: boolean;
   host: string;
   port: number;
-  mode: 'obs-websocket' | 'browser-capture';
+  mode: 'obs-websocket' | 'obs-sidecar' | 'browser-capture' | string;
   recording: boolean;
+  replayBufferActive?: boolean;
   autoRecord: boolean;
+  engineInstalled?: boolean;
+  engineInstalling?: boolean;
+  engineLabel?: string;
+  encoder?: string;
+  lastOutputPath?: string | null;
+  lastClipPath?: string | null;
   message: string;
 }
 
@@ -160,6 +174,9 @@ export interface SavedBuild {
 export interface AppSettings {
   resolution: ResolutionOption;
   fps: FpsOption;
+  encoder: EncoderOption;
+  captureMic: boolean;
+  replayBufferSec: number;
   webhookChannel: string;
   webhookUrl: string;
   theme: ThemeId;

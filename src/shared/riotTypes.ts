@@ -129,10 +129,19 @@ export interface RiotSummonerProfile {
   rankedFlex?: RankedQueueSnapshot | null;
 }
 
+export type EncoderOption = 'auto' | 'nvenc' | 'amf' | 'qsv' | 'x264';
+
 export interface ObsRecordingFile {
   name: string;
   sizeBytes: number;
   modifiedAt: number;
+  isClip?: boolean;
+  matchId?: string | null;
+  champion?: string | null;
+  kda?: string | null;
+  result?: string | null;
+  durationSec?: number | null;
+  bookmarks?: number[];
 }
 
 export interface DesktopConfigStatus {

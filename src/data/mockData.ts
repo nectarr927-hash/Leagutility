@@ -3,6 +3,9 @@ import type { AppSettings, ThemeMeta } from '../types';
 export const DEFAULT_SETTINGS: AppSettings = {
   resolution: '1080p',
   fps: '60',
+  encoder: 'auto',
+  captureMic: true,
+  replayBufferSec: 30,
   webhookChannel: '#duo-queue-clips',
   webhookUrl: '',
   theme: 'midnight',
@@ -39,26 +42,26 @@ export const FPS_MULTIPLIERS: Record<AppSettings['fps'], number> = {
 export const THEMES: ThemeMeta[] = [
   {
     id: 'midnight',
-    name: 'Graphite Dark',
-    description: 'Neutral dark charcoal with clean blue accent',
-    swatches: ['#0B0C0E', '#16181C', '#2563EB'],
+    name: 'Studio Dark',
+    description: 'Deep carbon slate with sharp violet accents',
+    swatches: ['#0E0F13', '#17181F', '#7C3AED'],
   },
   {
     id: 'hextech',
     name: 'Slate Blue',
     description: 'Deep carbon-slate inspired by classic dark IDEs',
-    swatches: ['#0D1117', '#181E28', '#1F6FEB'],
+    swatches: ['#0D1117', '#161C26', '#2563EB'],
   },
   {
     id: 'void',
     name: 'Warm Charcoal',
     description: 'Matte neutral dark with muted amber highlights',
-    swatches: ['#111110', '#1C1C1A', '#E59324'],
+    swatches: ['#10100F', '#1A1A18', '#E59324'],
   },
   {
     id: 'daylight',
     name: 'Crisp Light',
     description: 'Soft paper canvas with pure white surfaces',
-    swatches: ['#F6F6F5', '#FFFFFF', '#2563EB'],
+    swatches: ['#F4F4F6', '#FFFFFF', '#6D28D9'],
   },
 ];

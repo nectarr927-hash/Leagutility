@@ -38,6 +38,8 @@ struct WorkerInner {
     post_game_countdown_sec: Option<u64>,
     latest_parsed_match: Option<ParsedRiotMatch>,
     fetch_in_flight: bool,
+    match_start_ms: Option<i64>,
+    live_bookmarks: Vec<u64>,
 }
 
 #[derive(Clone)]
@@ -79,6 +81,8 @@ impl RiotMatchWorker {
                 post_game_countdown_sec: None,
                 latest_parsed_match: None,
                 fetch_in_flight: false,
+                match_start_ms: None,
+                live_bookmarks: Vec::new(),
             })),
         };
 
@@ -113,6 +117,10 @@ impl RiotMatchWorker {
                             guard.active_riot_id = Some(riot_id.clone());
                             guard.post_game_countdown_sec = None;
                             guard.last_updated = Utc::now().to_rfc3339();
+                            if first_frame {
+                                guard.match_start_ms = Some(Utc::now().timestamp_millis());
+                                guard.live_bookmarks.clear();
+                            }
                         }
 
                         if first_frame && this.obs.is_auto_record_enabled().await {
@@ -126,10 +134,7 @@ impl RiotMatchWorker {
                         if was_in_game {
                             was_in_game = false;
                             if this.obs.is_recording().await {
-                                let obs = this.obs.clone();
-                                tokio::spawn(async move {
-                                    let _ = obs.stop_recording().await;
-                                });
+                                let _ = this.obs.stop_recording().await;
                             }
 
                             if let Some(riot_id) = last_seen_id.clone() {
@@ -352,6 +357,16 @@ impl RiotMatchWorker {
         outcome
     }
 
+    pub async fn add_live_bookmark(&self) -> Option<u64> {
+        let mut guard = self.inner.lock().await;
+        let start = guard.match_start_ms?;
+        let offset = ((Utc::now().timestamp_millis() - start) / 1000).max(0) as u64;
+        if !guard.live_bookmarks.contains(&offset) {
+            guard.live_bookmarks.push(offset);
+        }
+        Some(offset)
+    }
+
     async fn handle_match_finished(&self, riot_id: RiotIdParts) {
         if self.inner.lock().await.fetch_in_flight {
             return;
@@ -360,9 +375,21 @@ impl RiotMatchWorker {
             .lookup_latest_match(&riot_id.game_name, &riot_id.tag_line)
             .await
         {
-            let mut guard = self.inner.lock().await;
-            guard.last_match_id = Some(parsed.match_id.clone());
-            guard.latest_parsed_match = Some(parsed);
+            let bookmarks = {
+                let mut guard = self.inner.lock().await;
+                guard.last_match_id = Some(parsed.match_id.clone());
+                guard.latest_parsed_match = Some(parsed.clone());
+                guard.match_start_ms = None;
+                std::mem::take(&mut guard.live_bookmarks)
+            };
+
+            if let Some(video_path_str) = self.obs.last_output_path().await {
+                ObsBridge::write_recording_manifest(
+                    std::path::Path::new(&video_path_str),
+                    &parsed,
+                    bookmarks,
+                );
+            }
         }
     }
 }

@@ -1,10 +1,11 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_util::{SinkExt, StreamExt};
+use reqwest::Client;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
@@ -14,18 +15,31 @@ use tokio::time::timeout;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::models::ObsBridgeStatus;
+use crate::models::{
+    ObsBridgeStatus, ParsedRiotMatch, RecorderEngineSettingsBody, RecordingMatchManifest,
+};
 
 const DEFAULT_OBS_HOST: &str = "127.0.0.1";
 const DEFAULT_OBS_PORT: u16 = 4455;
-const PROBE_TIMEOUT_MS: u64 = 800;
+const PROBE_TIMEOUT_MS: u64 = 750;
 const WS_OP_TIMEOUT_MS: u64 = 4500;
 
 struct ObsInner {
     recording: bool,
+    replay_buffer_active: bool,
     auto_record: bool,
+    engine_installing: bool,
     sidecar_child: Option<Child>,
     sidecar_name: Option<String>,
+    last_output_path: Option<String>,
+    last_clip_path: Option<String>,
+    width: u32,
+    height: u32,
+    fps: u32,
+    encoder: String,
+    capture_mic: bool,
+    replay_buffer_sec: u32,
+    output_dir: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -64,53 +78,535 @@ impl ObsBridge {
             password,
             inner: Arc::new(Mutex::new(ObsInner {
                 recording: false,
+                replay_buffer_active: false,
                 auto_record,
+                engine_installing: false,
                 sidecar_child: None,
                 sidecar_name: None,
+                last_output_path: None,
+                last_clip_path: None,
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                encoder: "auto".to_string(),
+                capture_mic: true,
+                replay_buffer_sec: 30,
+                output_dir: dirs::video_dir().map(|v| v.join("Leagutility")),
             })),
         }
     }
 
-    /// Launches the optional compiled C/C++ OBS Studio fork sidecar placed alongside the `.exe`
-    /// without using any shell interpreter.
+    fn obs_engine_dir() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("Leagutility").join("obs-engine"))
+    }
+
+    fn find_engine_executable() -> Option<(PathBuf, &'static str)> {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                for p in [
+                    exe_dir.join("leagutility-obs-sidecar.exe"),
+                    exe_dir.join("binaries").join("leagutility-obs-sidecar.exe"),
+                    exe_dir.join("leagutility-obs-sidecar"),
+                ] {
+                    if p.is_file() {
+                        return Some((p, "Leagutility OBS Fork Sidecar"));
+                    }
+                }
+            }
+        }
+
+        if let Some(engine_dir) = Self::obs_engine_dir() {
+            for rel in [
+                "bin/64bit/obs64.exe",
+                "obs-studio/bin/64bit/obs64.exe",
+                "leagutility-obs-sidecar.exe",
+            ] {
+                let candidate = engine_dir.join(rel);
+                if candidate.is_file() {
+                    return Some((candidate, "Leagutility Headless OBS Engine"));
+                }
+            }
+        }
+
+        for sys_path in [
+            PathBuf::from(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\obs-studio\bin\64bit\obs64.exe"),
+        ] {
+            if sys_path.is_file() {
+                return Some((sys_path, "OBS Studio Local Engine"));
+            }
+        }
+
+        None
+    }
+
+    pub fn find_ffmpeg_executable() -> Option<PathBuf> {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                let p = exe_dir.join("ffmpeg.exe");
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+        if let Some(engine_dir) = Self::obs_engine_dir() {
+            for rel in [
+                "bin/64bit/ffmpeg.exe",
+                "ffmpeg.exe",
+                "obs-plugins/64bit/ffmpeg.exe",
+            ] {
+                let candidate = engine_dir.join(rel);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        // Fallback: rely on PATH resolution if ffmpeg is installed system-wide
+        Some(PathBuf::from("ffmpeg"))
+    }
+
+    async fn resolve_output_dir(&self) -> PathBuf {
+        let guard = self.inner.lock().await;
+        if let Some(dir) = &guard.output_dir {
+            return dir.clone();
+        }
+        dirs::video_dir()
+            .map(|v| v.join("Leagutility"))
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    /// Writes an isolated portable OBS configuration inside the engine directory
+    /// configured specifically for silent headless League Game Capture + Audio + Replay Buffer.
+    fn write_portable_obs_profile(
+        config_root: &Path,
+        output_dir: &Path,
+        width: u32,
+        height: u32,
+        fps: u32,
+        encoder: &str,
+        capture_mic: bool,
+        replay_sec: u32,
+        port: u16,
+    ) {
+        let _ = std::fs::create_dir_all(output_dir);
+        let _ = std::fs::create_dir_all(output_dir.join("Clips"));
+
+        let obs_cfg = config_root.join("config").join("obs-studio");
+        let profile_dir = obs_cfg.join("basic").join("profiles").join("Leagutility");
+        let scenes_dir = obs_cfg.join("basic").join("scenes");
+        let ws_dir = obs_cfg.join("plugin_config").join("obs-websocket");
+
+        let _ = std::fs::create_dir_all(&profile_dir);
+        let _ = std::fs::create_dir_all(&scenes_dir);
+        let _ = std::fs::create_dir_all(&ws_dir);
+
+        let global_ini = concat!(
+            "[General]\n",
+            "ConfirmOnExit=false\n",
+            "EnableAutoRemux=false\n",
+            "PreDistribute=false\n",
+            "FirstRun=false\n",
+            "\n",
+            "[BasicWindow]\n",
+            "SysTrayEnabled=true\n",
+            "SysTrayWhenStarted=true\n",
+            "MinimizeToTray=true\n",
+            "WarnBeforeStartingStream=false\n",
+            "WarnBeforeStoppingStream=false\n",
+            "WarnBeforeStoppingRecord=false\n",
+            "ReplayBufferWhileStreaming=false\n"
+        );
+        let _ = std::fs::write(obs_cfg.join("global.ini"), global_ini);
+
+        let rec_encoder = match encoder {
+            "nvenc" => "nvenc",
+            "amf" => "amd",
+            "qsv" => "qsv",
+            "x264" => "x264",
+            _ => "nvenc",
+        };
+        let out_str = output_dir.to_string_lossy().replace('\\', "/");
+        let basic_ini = format!(
+            "[General]\nName=Leagutility\n\n\
+             [Video]\nBaseCX={width}\nBaseCY={height}\nOutputCX={width}\nOutputCY={height}\nFPSType=0\nFPSCommon={fps}\n\n\
+             [Output]\nMode=Simple\n\n\
+             [SimpleOutput]\nFilePath={out_str}\nRecFormat2=mp4\nRecEncoder={rec_encoder}\nRecQuality=Stream\n\
+             RecRB=true\nRecRBTime={replay_sec}\nRecRBSize=512\n\n\
+             [Audio]\nSampleRate=48000\nChannelSetup=Stereo\n"
+        );
+        let _ = std::fs::write(profile_dir.join("basic.ini"), basic_ini);
+
+        let ws_cfg = json!({
+            "server_enabled": true,
+            "server_port": port,
+            "auth_required": false,
+            "alerts_enabled": false,
+            "first_load": false
+        });
+        let _ = std::fs::write(
+            ws_dir.join("config.json"),
+            serde_json::to_string_pretty(&ws_cfg).unwrap_or_default(),
+        );
+
+        let mut sources = vec![
+            json!({
+                "id": "monitor_capture",
+                "name": "Desktop Fallback",
+                "settings": { "capture_cursor": true }
+            }),
+            json!({
+                "id": "game_capture",
+                "name": "League of Legends Capture",
+                "settings": {
+                    "capture_mode": "window",
+                    "window": "League of Legends (TM) Client:RiotWindowClass:League of Legends.exe",
+                    "capture_cursor": true,
+                    "allow_transparency": false
+                }
+            }),
+            json!({
+                "id": "wasapi_output_capture",
+                "name": "Game Audio",
+                "settings": { "device_id": "default" }
+            }),
+        ];
+        if capture_mic {
+            sources.push(json!({
+                "id": "wasapi_input_capture",
+                "name": "Microphone",
+                "settings": { "device_id": "default" }
+            }));
+        }
+
+        let scene_json = json!({
+            "current_scene": "League Match",
+            "current_program_scene": "League Match",
+            "name": "Leagutility",
+            "sources": sources
+        });
+        let _ = std::fs::write(
+            scenes_dir.join("Leagutility.json"),
+            serde_json::to_string_pretty(&scene_json).unwrap_or_default(),
+        );
+    }
+
     pub async fn try_launch_sidecar(&self) {
         if self.probe_ws().await {
             return;
         }
-        let Some(path) = Self::find_sidecar_executable() else {
+        let Some((path, label)) = Self::find_engine_executable() else {
             return;
         };
 
-        let mut cmd = Command::new(&path);
-        cmd.arg("--host")
-            .arg(&self.host)
-            .arg("--port")
-            .arg(self.port.to_string())
-            .arg("--headless");
+        let (out_dir, width, height, fps, encoder, capture_mic, replay_sec) = {
+            let guard = self.inner.lock().await;
+            let dir = guard.output_dir.clone().unwrap_or_else(|| {
+                dirs::video_dir()
+                    .map(|v| v.join("Leagutility"))
+                    .unwrap_or_else(|| PathBuf::from("."))
+            });
+            (
+                dir,
+                guard.width,
+                guard.height,
+                guard.fps,
+                guard.encoder.clone(),
+                guard.capture_mic,
+                guard.replay_buffer_sec,
+            )
+        };
 
-        if let Some(dir) = dirs::video_dir() {
-            let out_dir = dir.join("Leagutility");
-            cmd.arg("--output-dir").arg(out_dir);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        let mut cmd = Command::new(&path);
+        if file_name.contains("leagutility-obs-sidecar") {
+            cmd.arg("--host")
+                .arg(&self.host)
+                .arg("--port")
+                .arg(self.port.to_string())
+                .arg("--output-dir")
+                .arg(&out_dir)
+                .arg("--width")
+                .arg(width.to_string())
+                .arg("--height")
+                .arg(height.to_string())
+                .arg("--fps")
+                .arg(fps.to_string())
+                .arg("--replay-sec")
+                .arg(replay_sec.to_string())
+                .arg("--encoder")
+                .arg(&encoder)
+                .arg("--headless");
+            if !capture_mic {
+                cmd.arg("--no-mic");
+            }
+        } else {
+            // Isolated portable headless OBS engine launch (zero UI intrusion, Replay Buffer active)
+            if let Some(engine_dir) = Self::obs_engine_dir() {
+                Self::write_portable_obs_profile(
+                    &engine_dir,
+                    &out_dir,
+                    width,
+                    height,
+                    fps,
+                    &encoder,
+                    capture_mic,
+                    replay_sec,
+                    self.port,
+                );
+                // Ensure obs64.exe uses the Leagutility config directory via portable_mode
+                let _ = std::fs::write(engine_dir.join("portable_mode"), b"");
+            }
+            if let Some(bin_dir) = path.parent() {
+                cmd.current_dir(bin_dir);
+            }
+            cmd.arg("--portable")
+                .arg("--minimize-to-tray")
+                .arg("--disable-updater")
+                .arg("--profile")
+                .arg("Leagutility")
+                .arg("--collection")
+                .arg("Leagutility")
+                .arg("--startreplaybuffer");
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
         if let Ok(child) = cmd.spawn() {
             let mut guard = self.inner.lock().await;
-            guard.sidecar_name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|s| s.to_string());
+            guard.sidecar_name = Some(label.to_string());
             guard.sidecar_child = Some(child);
         }
     }
 
-    fn find_sidecar_executable() -> Option<PathBuf> {
-        let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-        let candidates = [
-            exe_dir.join("leagutility-obs-sidecar.exe"),
-            exe_dir.join("binaries").join("leagutility-obs-sidecar.exe"),
-            exe_dir.join("leagutility-obs-sidecar"),
-        ];
-        candidates.into_iter().find(|p| p.is_file())
+    pub async fn bootstrap_engine(&self, http: &Client) -> Result<(), String> {
+        {
+            let mut guard = self.inner.lock().await;
+            if guard.engine_installing {
+                return Err("Native recording engine installation already in progress.".to_string());
+            }
+            guard.engine_installing = true;
+        }
+
+        let result = self.do_bootstrap_engine(http).await;
+
+        {
+            let mut guard = self.inner.lock().await;
+            guard.engine_installing = false;
+        }
+
+        if result.is_ok() {
+            self.try_launch_sidecar().await;
+        }
+        result
+    }
+
+    async fn do_bootstrap_engine(&self, http: &Client) -> Result<(), String> {
+        if Self::find_engine_executable().is_some() {
+            return Ok(());
+        }
+
+        let Some(engine_dir) = Self::obs_engine_dir() else {
+            return Err("Could not locate local AppData directory for OBS engine.".to_string());
+        };
+        tokio::task::spawn_blocking({
+            let dir = engine_dir.clone();
+            move || std::fs::create_dir_all(&dir)
+        })
+        .await
+        .map_err(|_| "Engine directory creation task failed.".to_string())?
+        .map_err(|e| format!("Could not create OBS engine folder: {e}"))?;
+
+        let rel_resp = http
+            .get("https://api.github.com/repos/obsproject/obs-studio/releases/latest")
+            .header("User-Agent", "Leagutility-Engine-Setup")
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .map_err(|_| "Could not fetch latest OBS engine release metadata.".to_string())?;
+
+        if !rel_resp.status().is_success() {
+            return Err(format!(
+                "Release lookup returned HTTP {}.",
+                rel_resp.status().as_u16()
+            ));
+        }
+
+        let release_json = rel_resp
+            .json::<Value>()
+            .await
+            .map_err(|_| "Invalid release metadata JSON.".to_string())?;
+
+        let assets = release_json
+            .get("assets")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "No release assets found in OBS Studio release.".to_string())?;
+
+        let download_url = assets
+            .iter()
+            .filter_map(|a| a.get("browser_download_url").and_then(Value::as_str))
+            .find(|u| {
+                let low = u.to_ascii_lowercase();
+                low.ends_with(".zip") && low.contains("windows") && low.contains("x64")
+            })
+            .or_else(|| {
+                assets
+                    .iter()
+                    .filter_map(|a| a.get("browser_download_url").and_then(Value::as_str))
+                    .find(|u| {
+                        let low = u.to_ascii_lowercase();
+                        low.ends_with(".zip") && low.contains("windows")
+                    })
+            })
+            .ok_or_else(|| "Could not find Windows x64 portable archive in release.".to_string())?
+            .to_string();
+
+        let archive_bytes = http
+            .get(&download_url)
+            .header("User-Agent", "Leagutility-Engine-Setup")
+            .timeout(Duration::from_secs(240))
+            .send()
+            .await
+            .map_err(|_| "Failed to download OBS engine archive.".to_string())?
+            .bytes()
+            .await
+            .map_err(|_| "Failed while streaming OBS engine archive bytes.".to_string())?;
+
+        let zip_path = engine_dir.join("obs-engine.zip");
+        tokio::task::spawn_blocking({
+            let zp = zip_path.clone();
+            let bytes = archive_bytes.to_vec();
+            move || std::fs::write(&zp, &bytes)
+        })
+        .await
+        .map_err(|_| "Archive write task panicked.".to_string())?
+        .map_err(|e| format!("Failed writing engine archive: {e}"))?;
+
+        let tar_status = Command::new("tar")
+            .arg("-xf")
+            .arg(&zip_path)
+            .arg("-C")
+            .arg(&engine_dir)
+            .status()
+            .await
+            .map_err(|_| "Windows tar extractor could not run.".to_string())?;
+
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(&zip_path)).await;
+
+        if !tar_status.success() {
+            return Err("Could not extract OBS engine archive cleanly.".to_string());
+        }
+
+        let out_dir = self.resolve_output_dir().await;
+        let (width, height, fps, encoder, capture_mic, replay_sec) = {
+            let guard = self.inner.lock().await;
+            (
+                guard.width,
+                guard.height,
+                guard.fps,
+                guard.encoder.clone(),
+                guard.capture_mic,
+                guard.replay_buffer_sec,
+            )
+        };
+        Self::write_portable_obs_profile(
+            &engine_dir,
+            &out_dir,
+            width,
+            height,
+            fps,
+            &encoder,
+            capture_mic,
+            replay_sec,
+            self.port,
+        );
+
+        Ok(())
+    }
+
+    pub async fn apply_settings(&self, body: RecorderEngineSettingsBody) {
+        let mut guard = self.inner.lock().await;
+        if let Some(res) = body.resolution.as_deref() {
+            let (w, h) = match res {
+                "720p" => (1280, 720),
+                "1440p" => (2560, 1440),
+                "4K" => (3840, 2160),
+                _ => (1920, 1080),
+            };
+            guard.width = w;
+            guard.height = h;
+        }
+        if let Some(fps_str) = body.fps.as_deref() {
+            if let Ok(parsed) = fps_str.trim().parse::<u32>() {
+                guard.fps = parsed.clamp(24, 240);
+            }
+        }
+        if let Some(enc) = body.encoder.as_deref() {
+            let clean = enc.trim().to_ascii_lowercase();
+            if matches!(clean.as_str(), "auto" | "nvenc" | "amf" | "qsv" | "x264") {
+                guard.encoder = clean;
+            }
+        }
+        if let Some(mic) = body.capture_mic {
+            guard.capture_mic = mic;
+        }
+        if let Some(rb) = body.replay_buffer_sec {
+            guard.replay_buffer_sec = rb.clamp(10, 180);
+        }
+        if let Some(dir) = body.output_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            guard.output_dir = Some(PathBuf::from(dir));
+        }
+
+        let width = guard.width;
+        let height = guard.height;
+        let fps = guard.fps;
+        let encoder = guard.encoder.clone();
+        let capture_mic = guard.capture_mic;
+        let replay_sec = guard.replay_buffer_sec;
+        let out_dir = guard.output_dir.clone().unwrap_or_else(|| {
+            dirs::video_dir()
+                .map(|v| v.join("Leagutility"))
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+        drop(guard);
+
+        if let Some(engine_dir) = Self::obs_engine_dir() {
+            Self::write_portable_obs_profile(
+                &engine_dir,
+                &out_dir,
+                width,
+                height,
+                fps,
+                &encoder,
+                capture_mic,
+                replay_sec,
+                self.port,
+            );
+        }
+
+        if self.probe_ws().await {
+            let _ = self
+                .send_obs_request_with_data(
+                    "SetVideoSettings",
+                    Some(json!({
+                        "fpsNumerator": fps,
+                        "fpsDenominator": 1,
+                        "baseWidth": width,
+                        "baseHeight": height,
+                        "outputWidth": width,
+                        "outputHeight": height,
+                    })),
+                )
+                .await;
+        }
     }
 
     pub async fn shutdown_sidecar(&self) {
@@ -135,6 +631,10 @@ impl ObsBridge {
         self.inner.lock().await.recording
     }
 
+    pub async fn last_output_path(&self) -> Option<String> {
+        self.inner.lock().await.last_output_path.clone()
+    }
+
     async fn probe_ws(&self) -> bool {
         let addr = format!("{}:{}", self.host, self.port);
         matches!(
@@ -154,6 +654,14 @@ impl ObsBridge {
     }
 
     async fn send_obs_request(&self, request_type: &str) -> Result<Value, String> {
+        self.send_obs_request_with_data(request_type, None).await
+    }
+
+    async fn send_obs_request_with_data(
+        &self,
+        request_type: &str,
+        request_data: Option<Value>,
+    ) -> Result<Value, String> {
         let url = format!("ws://{}:{}", self.host, self.port);
         let req_id = format!(
             "leagutility_{}",
@@ -203,14 +711,14 @@ impl ObsBridge {
 
                 // Op 2: Identified -> send Op 6 Request
                 if op == 2 {
-                    let payload = json!({
-                        "op": 6,
-                        "d": {
-                            "requestType": req_type,
-                            "requestId": req_id,
-                        }
-                    })
-                    .to_string();
+                    let mut req_obj = json!({
+                        "requestType": req_type,
+                        "requestId": req_id,
+                    });
+                    if let Some(data_val) = &request_data {
+                        req_obj["requestData"] = data_val.clone();
+                    }
+                    let payload = json!({ "op": 6, "d": req_obj }).to_string();
                     ws.send(Message::Text(payload.into()))
                         .await
                         .map_err(|_| "Failed to send command to OBS WebSocket.".to_string())?;
@@ -245,10 +753,31 @@ impl ObsBridge {
 
     pub async fn get_status(&self) -> ObsBridgeStatus {
         let available = self.probe_ws().await;
-        let (auto_record, sidecar_name) = {
+        let engine_found = Self::find_engine_executable();
+        let engine_installed = engine_found.is_some();
+
+        let (
+            auto_record,
+            engine_installing,
+            sidecar_name,
+            encoder,
+            last_output_path,
+            last_clip_path,
+        ) = {
             let guard = self.inner.lock().await;
-            (guard.auto_record, guard.sidecar_name.clone())
+            (
+                guard.auto_record,
+                guard.engine_installing,
+                guard.sidecar_name.clone(),
+                guard.encoder.clone(),
+                guard.last_output_path.clone(),
+                guard.last_clip_path.clone(),
+            )
         };
+
+        let engine_label = sidecar_name
+            .or_else(|| engine_found.map(|(_, l)| l.to_string()))
+            .unwrap_or_else(|| "Not installed".to_string());
 
         if available {
             let mut recording = self.inner.lock().await.recording;
@@ -258,44 +787,73 @@ impl ObsBridge {
                     self.inner.lock().await.recording = active;
                 }
             }
-            let source_label = sidecar_name
-                .as_deref()
-                .unwrap_or("OBS Studio WebSocket");
+
+            let mut replay_active = self.inner.lock().await.replay_buffer_active;
+            if let Ok(rb) = self.send_obs_request("GetReplayBufferStatus").await {
+                if let Some(active) = rb.get("outputActive").and_then(Value::as_bool) {
+                    replay_active = active;
+                    self.inner.lock().await.replay_buffer_active = active;
+                }
+            }
+
             return ObsBridgeStatus {
                 available: true,
                 host: self.host.clone(),
                 port: self.port,
                 mode: "obs-websocket".to_string(),
                 recording,
+                replay_buffer_active: replay_active,
                 auto_record,
+                engine_installed: true,
+                engine_installing,
+                engine_label: engine_label.clone(),
+                encoder,
+                last_output_path,
+                last_clip_path,
                 message: format!(
-                    "{source_label} connected on {}:{}. Auto-record {}.",
+                    "{engine_label} active on {}:{}. Replay Buffer {}.",
                     self.host,
                     self.port,
-                    if auto_record { "enabled" } else { "paused" }
+                    if replay_active { "ready" } else { "idle" }
                 ),
             };
         }
 
         self.inner.lock().await.recording = false;
+        self.inner.lock().await.replay_buffer_active = false;
         ObsBridgeStatus {
             available: false,
             host: self.host.clone(),
             port: self.port,
             mode: "browser-capture".to_string(),
             recording: false,
+            replay_buffer_active: false,
             auto_record,
-            message: format!(
-                "No OBS sidecar or WebSocket detected on {}:{}. Using built-in WebView2 screen capture.",
-                self.host, self.port
-            ),
+            engine_installed,
+            engine_installing,
+            engine_label: engine_label.clone(),
+            encoder,
+            last_output_path,
+            last_clip_path,
+            message: if engine_installing {
+                "Installing headless OBS Windows recording engine…".to_string()
+            } else if engine_installed {
+                format!("{engine_label} found locally — click Launch Engine to connect.")
+            } else {
+                "Native OBS recording engine not installed yet. Click Install Engine in Recording Settings."
+                    .to_string()
+            },
         }
     }
 
     pub async fn start_recording(&self) -> Result<(), String> {
         if !self.probe_ws().await {
+            self.try_launch_sidecar().await;
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+        }
+        if !self.probe_ws().await {
             return Err(format!(
-                "OBS WebSocket sidecar is not running on {}:{}.",
+                "Native OBS engine is not running on {}:{}. Install or launch it in Settings.",
                 self.host, self.port
             ));
         }
@@ -308,15 +866,160 @@ impl ObsBridge {
         if !self.probe_ws().await {
             self.inner.lock().await.recording = false;
             return Err(format!(
-                "OBS WebSocket sidecar is not running on {}:{}.",
+                "Native OBS engine is not running on {}:{}.",
                 self.host, self.port
             ));
         }
         let data = self.send_obs_request("StopRecord").await?;
-        self.inner.lock().await.recording = false;
-        Ok(data
+        let path = data
             .get("outputPath")
             .and_then(Value::as_str)
-            .map(|s| s.to_string()))
+            .map(|s| s.to_string());
+        {
+            let mut guard = self.inner.lock().await;
+            guard.recording = false;
+            if path.is_some() {
+                guard.last_output_path = path.clone();
+            }
+        }
+        Ok(path)
+    }
+
+    pub async fn start_replay_buffer(&self) -> Result<(), String> {
+        if !self.probe_ws().await {
+            self.try_launch_sidecar().await;
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+        }
+        if !self.probe_ws().await {
+            return Err("Native OBS engine is not running.".to_string());
+        }
+        self.send_obs_request("StartReplayBuffer").await?;
+        self.inner.lock().await.replay_buffer_active = true;
+        Ok(())
+    }
+
+    pub async fn save_replay_clip(&self) -> Result<Option<String>, String> {
+        if !self.probe_ws().await {
+            return Err("Native OBS engine is not running.".to_string());
+        }
+        // Ensure Replay Buffer is active first
+        if let Ok(rb) = self.send_obs_request("GetReplayBufferStatus").await {
+            if !rb.get("outputActive").and_then(Value::as_bool).unwrap_or(false) {
+                let _ = self.send_obs_request("StartReplayBuffer").await;
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+        }
+        self.send_obs_request("SaveReplayBuffer").await?;
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        let last = self
+            .send_obs_request("GetLastReplayBufferReplay")
+            .await
+            .ok()
+            .and_then(|d| {
+                d.get("savedReplayPath")
+                    .and_then(Value::as_str)
+                    .map(|s| s.to_string())
+            });
+        if last.is_some() {
+            self.inner.lock().await.last_clip_path = last.clone();
+        }
+        Ok(last)
+    }
+
+    pub fn write_recording_manifest(
+        video_path: &Path,
+        parsed: &ParsedRiotMatch,
+        bookmarks: Vec<u64>,
+    ) {
+        let mut manifest_os = video_path.as_os_str().to_os_string();
+        manifest_os.push(".leagutility.json");
+        let manifest_path = PathBuf::from(manifest_os);
+
+        let manifest = RecordingMatchManifest {
+            match_id: parsed.match_id.clone(),
+            queue: parsed.queue_label.clone(),
+            champion: parsed.champion_name.clone(),
+            result: parsed.result.clone(),
+            kda: format!("{}/{}/{}", parsed.kills, parsed.deaths, parsed.assists),
+            cs: parsed.total_cs,
+            duration_sec: parsed.game_duration_sec,
+            events: parsed.timeline_events.clone(),
+            bookmarks,
+        };
+
+        if let Ok(json_str) = serde_json::to_string_pretty(&manifest) {
+            let _ = std::fs::write(manifest_path, json_str);
+        }
+    }
+
+    pub fn read_recording_manifest(video_path: &Path) -> Option<RecordingMatchManifest> {
+        let mut manifest_os = video_path.as_os_str().to_os_string();
+        manifest_os.push(".leagutility.json");
+        let manifest_path = PathBuf::from(manifest_os);
+        let raw = std::fs::read_to_string(manifest_path).ok()?;
+        serde_json::from_str::<RecordingMatchManifest>(&raw).ok()
+    }
+
+    pub async fn export_trimmed_clip(
+        source_path: &Path,
+        output_dir: &Path,
+        start_sec: f64,
+        end_sec: f64,
+        title: Option<&str>,
+    ) -> Result<String, String> {
+        let Some(ffmpeg) = Self::find_ffmpeg_executable() else {
+            return Err("FFmpeg binary not found for native clip cutting.".to_string());
+        };
+        let clips_dir = output_dir.join("Clips");
+        let _ = std::fs::create_dir_all(&clips_dir);
+
+        let safe_title: String = title
+            .unwrap_or("Highlight")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .take(40)
+            .collect();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let out_name = format!(
+            "Clip_{}_{}.mp4",
+            if safe_title.is_empty() { "Highlight" } else { &safe_title },
+            ts
+        );
+        let out_path = clips_dir.join(&out_name);
+
+        let start = start_sec.max(0.0);
+        let dur = (end_sec - start).max(1.0);
+
+        let mut cmd = Command::new(&ffmpeg);
+        cmd.arg("-y")
+            .arg("-ss")
+            .arg(format!("{start:.2}"))
+            .arg("-i")
+            .arg(source_path)
+            .arg("-t")
+            .arg(format!("{dur:.2}"))
+            .arg("-c")
+            .arg("copy")
+            .arg("-movflags")
+            .arg("+faststart")
+            .arg(&out_path);
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let status = cmd
+            .status()
+            .await
+            .map_err(|_| "Could not run FFmpeg to cut clip.".to_string())?;
+        if !status.success() {
+            return Err("FFmpeg exited with an error while trimming the clip.".to_string());
+        }
+        Ok(out_path.to_string_lossy().to_string())
     }
 }

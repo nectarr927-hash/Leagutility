@@ -5,9 +5,16 @@ export interface ObsBridgeStatus {
   available: boolean;
   host: string;
   port: number;
-  mode: 'obs-websocket' | 'browser-capture';
+  mode: 'obs-websocket' | 'obs-sidecar' | 'browser-capture';
   recording: boolean;
+  replayBufferActive: boolean;
   autoRecord: boolean;
+  engineInstalled: boolean;
+  engineInstalling: boolean;
+  engineLabel: string;
+  encoder: string;
+  lastOutputPath: string | null;
+  lastClipPath: string | null;
   message: string;
 }
 
@@ -211,7 +218,14 @@ export class ObsRecorderBridge {
         port: this.port,
         mode: 'obs-websocket',
         recording: this.recording,
+        replayBufferActive: false,
         autoRecord: this.autoRecord,
+        engineInstalled: true,
+        engineInstalling: false,
+        engineLabel: 'OBS WebSocket (External)',
+        encoder: 'auto',
+        lastOutputPath: null,
+        lastClipPath: null,
         message: `Local OBS WebSocket connected on ${this.host}:${this.port}. Auto-record ${this.autoRecord ? 'enabled' : 'paused'}.`,
       };
     }
@@ -223,9 +237,16 @@ export class ObsRecorderBridge {
       port: this.port,
       mode: 'browser-capture',
       recording: false,
+      replayBufferActive: false,
       autoRecord: this.autoRecord,
+      engineInstalled: false,
+      engineInstalling: false,
+      engineLabel: 'Web Preview',
+      encoder: 'auto',
+      lastOutputPath: null,
+      lastClipPath: null,
       message:
-        'No local OBS WebSocket detected on 127.0.0.1:4455. Using built-in screen capture (Windows .exe supports silent auto-record).',
+        'Native OBS background engine runs inside the Windows desktop app.',
     };
   }
 

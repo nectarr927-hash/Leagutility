@@ -209,6 +209,7 @@ fn main() {
                 .title("Leagutility")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(1024.0, 680.0)
+                .decorations(false)
                 .visible(!start_hidden)
                 .initialization_script(&init_script);
 

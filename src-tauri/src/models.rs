@@ -144,12 +144,33 @@ pub struct RiotSummonerProfile {
     pub ranked_flex: Option<RankedQueueSnapshot>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingMatchManifest {
+    pub match_id: String,
+    pub queue: String,
+    pub champion: String,
+    pub result: String,
+    pub kda: String,
+    pub cs: i64,
+    pub duration_sec: i64,
+    pub events: Vec<ParsedTimelineEvent>,
+    pub bookmarks: Vec<u64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObsRecordingFile {
     pub name: String,
     pub size_bytes: u64,
     pub modified_at: i64,
+    pub is_clip: bool,
+    pub match_id: Option<String>,
+    pub champion: Option<String>,
+    pub kda: Option<String>,
+    pub result: Option<String>,
+    pub duration_sec: Option<i64>,
+    pub bookmarks: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -197,6 +218,27 @@ pub struct DesktopSettingsBody {
     pub global_hotkeys_enabled: Option<bool>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecorderEngineSettingsBody {
+    pub resolution: Option<String>,
+    pub fps: Option<String>,
+    pub encoder: Option<String>,
+    pub capture_mic: Option<bool>,
+    pub replay_buffer_sec: Option<u32>,
+    pub output_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipExportBody {
+    pub source_name: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub title: Option<String>,
+    pub dir: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerStatus {
@@ -222,7 +264,14 @@ pub struct ObsBridgeStatus {
     pub port: u16,
     pub mode: String,
     pub recording: bool,
+    pub replay_buffer_active: bool,
     pub auto_record: bool,
+    pub engine_installed: bool,
+    pub engine_installing: bool,
+    pub engine_label: String,
+    pub encoder: String,
+    pub last_output_path: Option<String>,
+    pub last_clip_path: Option<String>,
     pub message: String,
 }
 

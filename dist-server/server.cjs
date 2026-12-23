@@ -24038,7 +24038,14 @@ var ObsRecorderBridge = class {
         port: this.port,
         mode: "obs-websocket",
         recording: this.recording,
+        replayBufferActive: false,
         autoRecord: this.autoRecord,
+        engineInstalled: true,
+        engineInstalling: false,
+        engineLabel: "OBS WebSocket (External)",
+        encoder: "auto",
+        lastOutputPath: null,
+        lastClipPath: null,
         message: `Local OBS WebSocket connected on ${this.host}:${this.port}. Auto-record ${this.autoRecord ? "enabled" : "paused"}.`
       };
     }
@@ -24049,8 +24056,15 @@ var ObsRecorderBridge = class {
       port: this.port,
       mode: "browser-capture",
       recording: false,
+      replayBufferActive: false,
       autoRecord: this.autoRecord,
-      message: "No local OBS WebSocket detected on 127.0.0.1:4455. Using built-in screen capture (Windows .exe supports silent auto-record)."
+      engineInstalled: false,
+      engineInstalling: false,
+      engineLabel: "Web Preview",
+      encoder: "auto",
+      lastOutputPath: null,
+      lastClipPath: null,
+      message: "Native OBS background engine runs inside the Windows desktop app."
     };
   }
   async startRecording() {
@@ -25172,6 +25186,9 @@ async function createServer() {
   app.get("/api/desktop/events", (_req, res) => {
     res.json({ events: [] });
   });
+  app.post("/api/desktop/window", (_req, res) => {
+    res.json({ ok: false, desktopOnly: true });
+  });
   const webUpdaterStatus = {
     currentVersion: "1.0.0",
     configured: false,
@@ -25194,6 +25211,37 @@ async function createServer() {
       code: "UPDATER_UNSUPPORTED"
     });
   });
+  app.post("/api/recorder/engine/launch", async (_req, res) => {
+    res.json(await obsBridge.getStatus());
+  });
+  app.post("/api/recorder/engine/bootstrap", async (_req, res) => {
+    res.status(400).json({
+      ok: false,
+      error: "Native OBS background engine installer is only available in the Windows desktop app.",
+      status: await obsBridge.getStatus()
+    });
+  });
+  app.post("/api/recorder/replay-buffer/start", async (_req, res) => {
+    res.status(409).json({
+      ok: false,
+      error: "Replay Buffer requires the Windows desktop OBS engine."
+    });
+  });
+  app.post("/api/recorder/replay-buffer/save", async (_req, res) => {
+    res.status(409).json({
+      ok: false,
+      error: "Instant 30s Replay Buffer clips require the Windows desktop OBS engine."
+    });
+  });
+  app.post("/api/recorder/settings", async (_req, res) => {
+    res.json(await obsBridge.getStatus());
+  });
+  app.post("/api/recorder/clip-export", (_req, res) => {
+    res.status(400).json({
+      error: "Native FFmpeg clip trimming is available in the Windows desktop app.",
+      code: "CLIP_EXPORT_FAILED"
+    });
+  });
   app.get("/api/recorder/obs-files", (req, res) => {
     if (!isLoopbackRequest(req)) {
       res.status(403).json({
@@ -25208,16 +25256,41 @@ async function createServer() {
       return;
     }
     try {
-      const entries = import_node_fs.default.readdirSync(baseDir, { withFileTypes: true });
-      const files = entries.filter((e) => e.isFile() && VIDEO_EXTS.has(import_node_path.default.extname(e.name).toLowerCase())).map((e) => {
-        const full = import_node_path.default.join(baseDir, e.name);
-        const stat = import_node_fs.default.statSync(full);
-        return {
-          name: e.name,
-          sizeBytes: stat.size,
-          modifiedAt: stat.mtimeMs
-        };
-      }).sort((a, b) => b.modifiedAt - a.modifiedAt).slice(0, 50);
+      const scanDir = (dirPath, prefix, isClipDir) => {
+        if (!import_node_fs.default.existsSync(dirPath)) return [];
+        const entries = import_node_fs.default.readdirSync(dirPath, { withFileTypes: true });
+        return entries.filter((e) => e.isFile() && VIDEO_EXTS.has(import_node_path.default.extname(e.name).toLowerCase())).map((e) => {
+          const full = import_node_path.default.join(dirPath, e.name);
+          const stat = import_node_fs.default.statSync(full);
+          let manifest = null;
+          const manifestPath = `${full}.leagutility.json`;
+          if (import_node_fs.default.existsSync(manifestPath)) {
+            try {
+              manifest = JSON.parse(import_node_fs.default.readFileSync(manifestPath, "utf8"));
+            } catch {
+              manifest = null;
+            }
+          }
+          const relName = prefix ? `${prefix}/${e.name}` : e.name;
+          const isClip = isClipDir || e.name.toLowerCase().startsWith("replay") || e.name.toLowerCase().includes("clip");
+          return {
+            name: relName,
+            sizeBytes: stat.size,
+            modifiedAt: stat.mtimeMs,
+            isClip,
+            matchId: typeof manifest?.matchId === "string" ? manifest.matchId : null,
+            champion: typeof manifest?.champion === "string" ? manifest.champion : null,
+            kda: typeof manifest?.kda === "string" ? manifest.kda : null,
+            result: typeof manifest?.result === "string" ? manifest.result : null,
+            durationSec: typeof manifest?.durationSec === "number" ? manifest.durationSec : null,
+            bookmarks: Array.isArray(manifest?.bookmarks) ? manifest.bookmarks.filter((n) => typeof n === "number") : []
+          };
+        });
+      };
+      const files = [
+        ...scanDir(baseDir, "", false),
+        ...scanDir(import_node_path.default.join(baseDir, "Clips"), "Clips", true)
+      ].sort((a, b) => b.modifiedAt - a.modifiedAt).slice(0, 80);
       res.json({ dir: baseDir, exists: true, files });
     } catch {
       res.status(500).json({ error: "Could not read OBS output folder.", code: "OBS_DIR_ERROR" });
@@ -25231,23 +25304,45 @@ async function createServer() {
       });
       return;
     }
-    const name = typeof req.query.name === "string" ? req.query.name.trim() : "";
-    if (!name || import_node_path.default.basename(name) !== name || name.includes("..")) {
+    const rawName = typeof req.query.name === "string" ? req.query.name.trim().replace(/\\/g, "/") : "";
+    const segments = rawName.split("/").filter(Boolean);
+    const validPath = segments.length === 1 || segments.length === 2 && segments[0] === "Clips";
+    if (!rawName || !validPath || segments.some((s) => s === ".." || s === ".")) {
       res.status(400).json({ error: "Invalid recording file name.", code: "INVALID_FILENAME" });
       return;
     }
-    const ext = import_node_path.default.extname(name).toLowerCase();
+    const ext = import_node_path.default.extname(rawName).toLowerCase();
     if (!VIDEO_EXTS.has(ext)) {
       res.status(400).json({ error: "Unsupported video file type.", code: "UNSUPPORTED_TYPE" });
       return;
     }
     const baseDir = resolveObsOutputDir(req.query.dir);
-    const resolved = import_node_path.default.resolve(baseDir, name);
+    const resolved = import_node_path.default.resolve(baseDir, ...segments);
     if (!resolved.startsWith(baseDir + import_node_path.default.sep) || !import_node_fs.default.existsSync(resolved)) {
       res.status(404).json({ error: "Recording file not found.", code: "NOT_FOUND" });
       return;
     }
-    res.setHeader("Content-Type", getVideoMime(ext));
+    const stat = import_node_fs.default.statSync(resolved);
+    const totalSize = stat.size;
+    const mime = getVideoMime(ext);
+    const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : "";
+    if (rangeHeader.startsWith("bytes=")) {
+      const [startStr, endStr] = rangeHeader.replace("bytes=", "").split("-");
+      const start = Math.min(Number(startStr) || 0, Math.max(0, totalSize - 1));
+      const requestedEnd = endStr ? Number(endStr) : Math.min(start + 4 * 1024 * 1024 - 1, totalSize - 1);
+      const end = Math.min(Math.max(start, requestedEnd), totalSize - 1);
+      const chunkSize = end - start + 1;
+      res.status(206);
+      res.setHeader("Content-Range", `bytes ${start}-${end}/${totalSize}`);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Content-Length", String(chunkSize));
+      res.setHeader("Content-Type", mime);
+      import_node_fs.default.createReadStream(resolved, { start, end }).pipe(res);
+      return;
+    }
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Content-Length", String(totalSize));
+    res.setHeader("Content-Type", mime);
     import_node_fs.default.createReadStream(resolved).pipe(res);
   });
   app.post("/api/discord/send", async (req, res) => {

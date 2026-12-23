@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpCircle,
@@ -8,7 +8,9 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Play,
   RefreshCw,
+  Scissors,
   Send,
   Settings,
   Unlink,
@@ -28,6 +30,7 @@ import type {
 } from '../shared/riotTypes';
 import type {
   AppSettings,
+  EncoderOption,
   FpsOption,
   ObsStatusSnapshot,
   ResolutionOption,
@@ -69,10 +72,23 @@ interface SettingsViewProps {
   updater?: UpdaterStatus | null;
   onCheckForUpdates?: () => Promise<void>;
   onInstallUpdate?: () => Promise<void>;
+  requestedTab?: 'account' | 'recording' | 'desktop' | 'discord' | 'appearance' | null;
+  onLaunchObsEngine?: () => Promise<void>;
+  onInstallObsEngine?: () => Promise<void>;
+  onStartReplayBuffer?: () => Promise<void>;
+  onSaveReplayClip?: () => Promise<void>;
 }
 
 const RESOLUTIONS: ResolutionOption[] = ['720p', '1080p', '1440p', '4K'];
 const FPS_OPTIONS: FpsOption[] = ['30', '60', '120', '144'];
+const ENCODER_OPTIONS: { id: EncoderOption; label: string }[] = [
+  { id: 'auto', label: 'Auto GPU' },
+  { id: 'nvenc', label: 'NVENC' },
+  { id: 'amf', label: 'AMD AMF' },
+  { id: 'qsv', label: 'Intel QSV' },
+  { id: 'x264', label: 'x264 CPU' },
+];
+const REPLAY_DURATIONS = [15, 30, 60] as const;
 
 function isValidDiscordWebhook(raw: string): boolean {
   const trimmed = raw.trim();
@@ -119,11 +135,22 @@ export function SettingsView({
   updater,
   onCheckForUpdates,
   onInstallUpdate,
+  requestedTab,
+  onLaunchObsEngine,
+  onInstallObsEngine,
+  onStartReplayBuffer,
+  onSaveReplayClip,
 }: SettingsViewProps) {
   const ddVersion = useDDragonVersion();
   const [activeTab, setActiveTab] = useState<
     'account' | 'recording' | 'desktop' | 'discord' | 'appearance'
-  >('account');
+  >(requestedTab ?? 'account');
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
   const [riotIdInput, setRiotIdInput] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [obsDirDraft, setObsDirDraft] = useState(
@@ -421,29 +448,89 @@ export function SettingsView({
         </section>
         )}
 
-        {/* 1. Recorder Engine */}
+        {/* 1. Native OBS Recording Engine */}
         {activeTab === 'recording' && (
         <>
         <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">
-                Recorder Engine
+                Native Recording Engine (OBS Core)
               </h2>
               <p className="text-[12px] text-on-surface-variant mt-0.5">
-                {obsStatus?.message ?? 'Checking local OBS WebSocket (127.0.0.1:4455)…'}
+                {obsStatus?.message ?? 'Checking local OBS recording engine (127.0.0.1:4455)…'}
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <span
                 className={`px-2 py-0.5 rounded font-mono text-[11px] font-medium ${
                   obsStatus?.available
                     ? 'bg-secondary-container text-on-secondary-container'
-                    : 'bg-surface-container-high text-on-surface-variant'
+                    : obsStatus?.engineInstalled
+                      ? 'bg-primary-tint text-on-primary-tint'
+                      : 'bg-surface-container-high text-on-surface-variant'
                 }`}
               >
-                {obsStatus?.available ? 'OBS Connected' : 'Browser Capture'}
+                {obsStatus?.engineInstalling
+                  ? 'Installing Engine…'
+                  : obsStatus?.available
+                    ? obsStatus.engineLabel || 'OBS Engine Active'
+                    : obsStatus?.engineInstalled
+                      ? 'Engine Ready (Stopped)'
+                      : desktopConfig?.isTauri
+                        ? 'Not Installed'
+                        : 'Web Preview'}
               </span>
+
+              {!obsStatus?.available && !obsStatus?.engineInstalled && desktopConfig?.isTauri && onInstallObsEngine && (
+                <button
+                  type="button"
+                  disabled={Boolean(obsStatus?.engineInstalling)}
+                  onClick={() => void onInstallObsEngine()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-50 text-[12px] font-semibold cursor-pointer"
+                >
+                  {obsStatus?.engineInstalling ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>{obsStatus?.engineInstalling ? 'Installing…' : 'Install Engine'}</span>
+                </button>
+              )}
+
+              {!obsStatus?.available && obsStatus?.engineInstalled && onLaunchObsEngine && (
+                <button
+                  type="button"
+                  onClick={() => void onLaunchObsEngine()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container text-[12px] font-semibold cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Launch Engine</span>
+                </button>
+              )}
+
+              {obsStatus?.available && !obsStatus.replayBufferActive && onStartReplayBuffer && (
+                <button
+                  type="button"
+                  onClick={() => void onStartReplayBuffer()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-container-low border border-outline-variant text-[12px] text-on-surface hover:border-primary cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Enable Replay Buffer</span>
+                </button>
+              )}
+
+              {obsStatus?.available && obsStatus.replayBufferActive && onSaveReplayClip && (
+                <button
+                  type="button"
+                  onClick={() => void onSaveReplayClip()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary-tint border border-primary text-[12px] font-semibold text-on-primary-tint cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Save {settings.replayBufferSec}s Clip (F9)</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onRefreshObsStatus}
@@ -461,7 +548,7 @@ export function SettingsView({
                 Auto-record League games on start
               </p>
               <p className="text-[12px] text-on-surface-variant">
-                Automatically starts recording when the Riot worker detects an active match (silent in the Windows .exe or with OBS WebSocket running on 127.0.0.1:4455).
+                Runs quietly in the background using hardware Game Capture on League of Legends.exe and links post-game stats automatically.
               </p>
             </div>
             <button
@@ -539,6 +626,90 @@ export function SettingsView({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 border-t border-outline-variant">
+            <div className="flex flex-col gap-2">
+              <span className="text-[12px] font-semibold text-on-surface-variant">
+                Hardware Video Encoder
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {ENCODER_OPTIONS.map((enc) => {
+                  const active = settings.encoder === enc.id;
+                  return (
+                    <button
+                      key={enc.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ encoder: enc.id }, `Encoder set to ${enc.label}`)
+                      }
+                      className={`px-3 py-1.5 rounded-md border font-mono text-[12px] transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-primary-tint border-primary text-on-primary-tint font-medium'
+                          : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      {enc.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-[12px] font-semibold text-on-surface-variant block">
+                    Instant Replay Clip Length (F9)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {REPLAY_DURATIONS.map((sec) => {
+                    const active = settings.replayBufferSec === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({ replayBufferSec: sec }, `Replay clip length set to ${sec}s`)
+                        }
+                        className={`px-2.5 py-1 rounded-md border font-mono text-[12px] transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-primary-tint border-primary text-on-primary-tint font-medium'
+                            : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        {sec}s
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <span className="text-[12px] font-semibold text-on-surface-variant">
+                  Record Microphone Audio
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.captureMic}
+                  onClick={() =>
+                    onUpdateSettings(
+                      { captureMic: !settings.captureMic },
+                      `Microphone capture ${!settings.captureMic ? 'enabled' : 'muted'}`
+                    )
+                  }
+                  className={`inline-flex items-center px-3 py-1 rounded-md border font-mono text-[12px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                    settings.captureMic
+                      ? 'bg-primary-tint border-primary text-on-primary-tint'
+                      : 'bg-surface-container-high border-outline-variant text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {settings.captureMic ? 'ON' : 'OFF'}
+                </button>
               </div>
             </div>
           </div>

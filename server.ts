@@ -262,6 +262,10 @@ async function createServer() {
     res.json({ events: [] });
   });
 
+  app.post('/api/desktop/window', (_req: Request, res: Response) => {
+    res.json({ ok: false, desktopOnly: true });
+  });
+
   // Auto-updater status (active natively in signed Tauri v2 Windows releases)
   const webUpdaterStatus = {
     currentVersion: '1.0.0',
@@ -289,7 +293,45 @@ async function createServer() {
     });
   });
 
-  // List video recordings inside the configured OBS output folder (loopback-only)
+  // Headless engine launch & bootstrap endpoints (active in Windows Tauri desktop build)
+  app.post('/api/recorder/engine/launch', async (_req: Request, res: Response) => {
+    res.json(await obsBridge.getStatus());
+  });
+
+  app.post('/api/recorder/engine/bootstrap', async (_req: Request, res: Response) => {
+    res.status(400).json({
+      ok: false,
+      error: 'Native OBS background engine installer is only available in the Windows desktop app.',
+      status: await obsBridge.getStatus(),
+    });
+  });
+
+  app.post('/api/recorder/replay-buffer/start', async (_req: Request, res: Response) => {
+    res.status(409).json({
+      ok: false,
+      error: 'Replay Buffer requires the Windows desktop OBS engine.',
+    });
+  });
+
+  app.post('/api/recorder/replay-buffer/save', async (_req: Request, res: Response) => {
+    res.status(409).json({
+      ok: false,
+      error: 'Instant 30s Replay Buffer clips require the Windows desktop OBS engine.',
+    });
+  });
+
+  app.post('/api/recorder/settings', async (_req: Request, res: Response) => {
+    res.json(await obsBridge.getStatus());
+  });
+
+  app.post('/api/recorder/clip-export', (_req: Request, res: Response) => {
+    res.status(400).json({
+      error: 'Native FFmpeg clip trimming is available in the Windows desktop app.',
+      code: 'CLIP_EXPORT_FAILED',
+    });
+  });
+
+  // List video recordings inside the configured OBS output folder + Clips subfolder (loopback-only)
   app.get('/api/recorder/obs-files', (req: Request, res: Response) => {
     if (!isLoopbackRequest(req)) {
       res.status(403).json({
@@ -304,27 +346,56 @@ async function createServer() {
       return;
     }
     try {
-      const entries = fs.readdirSync(baseDir, { withFileTypes: true });
-      const files = entries
-        .filter((e) => e.isFile() && VIDEO_EXTS.has(path.extname(e.name).toLowerCase()))
-        .map((e) => {
-          const full = path.join(baseDir, e.name);
-          const stat = fs.statSync(full);
-          return {
-            name: e.name,
-            sizeBytes: stat.size,
-            modifiedAt: stat.mtimeMs,
-          };
-        })
+      const scanDir = (dirPath: string, prefix: string, isClipDir: boolean) => {
+        if (!fs.existsSync(dirPath)) return [];
+        const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+        return entries
+          .filter((e) => e.isFile() && VIDEO_EXTS.has(path.extname(e.name).toLowerCase()))
+          .map((e) => {
+            const full = path.join(dirPath, e.name);
+            const stat = fs.statSync(full);
+            let manifest: Record<string, unknown> | null = null;
+            const manifestPath = `${full}.leagutility.json`;
+            if (fs.existsSync(manifestPath)) {
+              try {
+                manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+              } catch {
+                manifest = null;
+              }
+            }
+            const relName = prefix ? `${prefix}/${e.name}` : e.name;
+            const isClip =
+              isClipDir || e.name.toLowerCase().startsWith('replay') || e.name.toLowerCase().includes('clip');
+            return {
+              name: relName,
+              sizeBytes: stat.size,
+              modifiedAt: stat.mtimeMs,
+              isClip,
+              matchId: typeof manifest?.matchId === 'string' ? manifest.matchId : null,
+              champion: typeof manifest?.champion === 'string' ? manifest.champion : null,
+              kda: typeof manifest?.kda === 'string' ? manifest.kda : null,
+              result: typeof manifest?.result === 'string' ? manifest.result : null,
+              durationSec: typeof manifest?.durationSec === 'number' ? manifest.durationSec : null,
+              bookmarks: Array.isArray(manifest?.bookmarks)
+                ? (manifest.bookmarks as number[]).filter((n) => typeof n === 'number')
+                : [],
+            };
+          });
+      };
+
+      const files = [
+        ...scanDir(baseDir, '', false),
+        ...scanDir(path.join(baseDir, 'Clips'), 'Clips', true),
+      ]
         .sort((a, b) => b.modifiedAt - a.modifiedAt)
-        .slice(0, 50);
+        .slice(0, 80);
       res.json({ dir: baseDir, exists: true, files });
     } catch {
       res.status(500).json({ error: 'Could not read OBS output folder.', code: 'OBS_DIR_ERROR' });
     }
   });
 
-  // Stream a single video file from the OBS output folder with strict path confinement
+  // Stream a single video file from the OBS output folder with strict path confinement and HTTP Range support
   app.get('/api/recorder/obs-file', (req: Request, res: Response) => {
     if (!isLoopbackRequest(req)) {
       res.status(403).json({
@@ -333,23 +404,49 @@ async function createServer() {
       });
       return;
     }
-    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
-    if (!name || path.basename(name) !== name || name.includes('..')) {
+    const rawName = typeof req.query.name === 'string' ? req.query.name.trim().replace(/\\/g, '/') : '';
+    const segments = rawName.split('/').filter(Boolean);
+    const validPath =
+      segments.length === 1 || (segments.length === 2 && segments[0] === 'Clips');
+    if (!rawName || !validPath || segments.some((s) => s === '..' || s === '.')) {
       res.status(400).json({ error: 'Invalid recording file name.', code: 'INVALID_FILENAME' });
       return;
     }
-    const ext = path.extname(name).toLowerCase();
+    const ext = path.extname(rawName).toLowerCase();
     if (!VIDEO_EXTS.has(ext)) {
       res.status(400).json({ error: 'Unsupported video file type.', code: 'UNSUPPORTED_TYPE' });
       return;
     }
     const baseDir = resolveObsOutputDir(req.query.dir);
-    const resolved = path.resolve(baseDir, name);
+    const resolved = path.resolve(baseDir, ...segments);
     if (!resolved.startsWith(baseDir + path.sep) || !fs.existsSync(resolved)) {
       res.status(404).json({ error: 'Recording file not found.', code: 'NOT_FOUND' });
       return;
     }
-    res.setHeader('Content-Type', getVideoMime(ext));
+
+    const stat = fs.statSync(resolved);
+    const totalSize = stat.size;
+    const mime = getVideoMime(ext);
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+
+    if (rangeHeader.startsWith('bytes=')) {
+      const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+      const start = Math.min(Number(startStr) || 0, Math.max(0, totalSize - 1));
+      const requestedEnd = endStr ? Number(endStr) : Math.min(start + 4 * 1024 * 1024 - 1, totalSize - 1);
+      const end = Math.min(Math.max(start, requestedEnd), totalSize - 1);
+      const chunkSize = end - start + 1;
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Length', String(chunkSize));
+      res.setHeader('Content-Type', mime);
+      fs.createReadStream(resolved, { start, end }).pipe(res);
+      return;
+    }
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', String(totalSize));
+    res.setHeader('Content-Type', mime);
     fs.createReadStream(resolved).pipe(res);
   });
 

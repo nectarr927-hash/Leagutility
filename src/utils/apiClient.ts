@@ -37,3 +37,15 @@ export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
     headers,
   });
 }
+
+export function getStreamUrl(path: string): string {
+  const baseUrl = apiUrl(path);
+  const token =
+    typeof window !== 'undefined' && typeof window.__LEAGUTILITY_API_TOKEN__ === 'string'
+      ? window.__LEAGUTILITY_API_TOKEN__
+      : '';
+  if (!token) return baseUrl;
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${sep}token=${encodeURIComponent(token)}`;
+}
+
