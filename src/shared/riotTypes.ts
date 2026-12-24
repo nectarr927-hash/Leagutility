@@ -151,6 +151,20 @@ export interface DesktopConfigStatus {
   isTauri: boolean;
   autostartEnabled: boolean;
   globalHotkeysEnabled: boolean;
+  hotkeyRecord?: string;
+  hotkeyBookmark?: string;
+}
+
+export interface ObsCaptureDiagnostics {
+  gpuEncoder: string;
+  obsRunning: boolean;
+  gameAudioActive: boolean;
+  gameAudioMuted: boolean;
+  micActive: boolean;
+  micMuted: boolean;
+  leagueRunning: boolean;
+  leagueWindowMode: 'Borderless' | 'Fullscreen' | 'Windowed' | 'Unknown' | 'NotRunning';
+  ffmpegAvailable: boolean;
 }
 
 export interface DesktopEventItem {

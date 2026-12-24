@@ -29,6 +29,7 @@ interface SidebarProps {
   onToggleWorker: () => void;
   theme: ThemeId;
   showSidebarSnow: boolean;
+  hotkeyRecord?: string;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -62,6 +63,7 @@ export function Sidebar({
   onToggleWorker,
   theme,
   showSidebarSnow,
+  hotkeyRecord = 'F8',
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -283,13 +285,13 @@ export function Sidebar({
                       ? 'OBS · Replay ON'
                       : 'OBS engine ready'
                     : obsStatus?.engineInstalled
-                      ? 'OBS ready · F8'
-                      : 'Press F8'}
+                      ? `OBS ready · ${hotkeyRecord}`
+                      : `Press ${hotkeyRecord}`}
               </span>
             </div>
           </div>
           <span className="px-1.5 py-0.5 rounded bg-surface-container-high font-mono text-[10px] font-medium text-on-surface-variant shrink-0">
-            F8
+            {hotkeyRecord}
           </span>
         </button>
 

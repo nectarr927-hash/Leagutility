@@ -57,6 +57,7 @@ export interface MatchRecord {
   result: 'Victory' | 'Defeat';
   timeAgo: string;
   recordedDate: string;
+  gameEndTimestamp?: number;
   patch: string;
   duration: string;
   durationSeconds: number;
@@ -181,11 +182,15 @@ export interface AppSettings {
   webhookUrl: string;
   theme: ThemeId;
   autoRecord: boolean;
+  autoClipKills: boolean;
   storageCapGb: number;
   obsOutputDir: string;
   autoSyncOnLaunch: boolean;
   launchMinimized: boolean;
   globalHotkeysEnabled: boolean;
+  hotkeyRecord: string;
+  hotkeyBookmark: string;
+  soundCuesEnabled: boolean;
   showSidebarSnow: boolean;
 }
 

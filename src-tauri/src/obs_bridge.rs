@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -16,7 +16,8 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::models::{
-    ObsBridgeStatus, ParsedRiotMatch, RecorderEngineSettingsBody, RecordingMatchManifest,
+    ObsBridgeStatus, ObsCaptureDiagnostics, ParsedRiotMatch, ParsedTimelineEvent,
+    RecorderEngineSettingsBody, RecordingMatchManifest,
 };
 
 const DEFAULT_OBS_HOST: &str = "127.0.0.1";
@@ -28,6 +29,7 @@ struct ObsInner {
     recording: bool,
     replay_buffer_active: bool,
     auto_record: bool,
+    auto_clip_kills: bool,
     engine_installing: bool,
     sidecar_child: Option<Child>,
     sidecar_name: Option<String>,
@@ -72,6 +74,13 @@ impl ObsBridge {
             .map(|v| v.trim().to_ascii_lowercase() != "false")
             .unwrap_or(true);
 
+        let output_dir = std::env::var("OBS_OUTPUT_DIR")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| dirs::video_dir().map(|v| v.join("Leagutility")));
+
         Self {
             host,
             port,
@@ -80,6 +89,7 @@ impl ObsBridge {
                 recording: false,
                 replay_buffer_active: false,
                 auto_record,
+                auto_clip_kills: false,
                 engine_installing: false,
                 sidecar_child: None,
                 sidecar_name: None,
@@ -91,7 +101,7 @@ impl ObsBridge {
                 encoder: "auto".to_string(),
                 capture_mic: true,
                 replay_buffer_sec: 30,
-                output_dir: dirs::video_dir().map(|v| v.join("Leagutility")),
+                output_dir,
             })),
         }
     }
@@ -197,6 +207,49 @@ impl ObsBridge {
         dirs::config_dir().map(|d| (d.join("obs-studio"), None))
     }
 
+    fn detect_auto_rec_encoder() -> &'static str {
+        static DETECTED: OnceLock<&'static str> = OnceLock::new();
+        *DETECTED.get_or_init(|| {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                if let Ok(output) = std::process::Command::new("powershell")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join ';'",
+                    ])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                {
+                    let adapters = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+                    if adapters.contains("nvidia") || adapters.contains("geforce") || adapters.contains("rtx") || adapters.contains("gtx") {
+                        return "nvenc";
+                    }
+                    if adapters.contains("amd") || adapters.contains("radeon") {
+                        return "amd";
+                    }
+                    if adapters.contains("intel") {
+                        return "qsv";
+                    }
+                }
+            }
+            "x264"
+        })
+    }
+
+    fn resolve_rec_encoder(encoder: &str) -> &'static str {
+        match encoder {
+            "nvenc" => "nvenc",
+            "amf" | "amd" => "amd",
+            "qsv" => "qsv",
+            "x264" => "x264",
+            _ => Self::detect_auto_rec_encoder(),
+        }
+    }
+
     /// Writes Leagutility's OBS profile, League Game Capture scene collection, and WebSocket config.
     /// In isolated portable mode (`preserve_existing == false`), owns global.ini & cleans `.sentinel`.
     /// When targeting a user's system OBS install (`preserve_existing == true`), avoids clobbering existing profiles.
@@ -251,20 +304,14 @@ impl ObsBridge {
             let _ = std::fs::write(&global_ini_path, global_ini);
         }
 
-        let rec_encoder = match encoder {
-            "nvenc" => "nvenc",
-            "amf" => "amd",
-            "qsv" => "qsv",
-            "x264" => "x264",
-            _ => "nvenc",
-        };
+        let rec_encoder = Self::resolve_rec_encoder(encoder);
         let out_str = output_dir.to_string_lossy().replace('\\', "/");
         let basic_ini = format!(
             "[General]\nName=Leagutility\n\n\
              [Video]\nBaseCX={width}\nBaseCY={height}\nOutputCX={width}\nOutputCY={height}\nFPSType=0\nFPSCommon={fps}\n\n\
              [Output]\nMode=Simple\n\n\
-             [SimpleOutput]\nFilePath={out_str}\nRecFormat2=mp4\nRecEncoder={rec_encoder}\nRecQuality=Stream\n\
-             RecRB=true\nRecRBTime={replay_sec}\nRecRBSize=512\n\n\
+             [SimpleOutput]\nFilePath={out_str}\nRecFormat2=fragmented_mp4\nRecEncoder={rec_encoder}\nRecQuality=Small\n\
+             VBitrate=8000\nABitrate=192\nRecRB=true\nRecRBTime={replay_sec}\nRecRBSize=512\n\n\
              [Audio]\nSampleRate=48000\nChannelSetup=Stereo\n"
         );
         let _ = std::fs::write(profile_dir.join("basic.ini"), basic_ini);
@@ -295,39 +342,120 @@ impl ObsBridge {
             }
         }
 
+        let canvas_w = width as f64;
+        let canvas_h = height as f64;
+        let mut scene_items = vec![
+            json!({
+                "id": 1,
+                "name": "Desktop Fallback",
+                "visible": true,
+                "locked": false,
+                "pos": { "x": 0.0, "y": 0.0 },
+                "scale": { "x": 1.0, "y": 1.0 },
+                "rot": 0.0,
+                "align": 5,
+                "bounds_type": 2,
+                "bounds_align": 0,
+                "bounds": { "x": canvas_w, "y": canvas_h },
+                "crop_left": 0,
+                "crop_top": 0,
+                "crop_right": 0,
+                "crop_bottom": 0
+            }),
+            json!({
+                "id": 2,
+                "name": "League of Legends Capture",
+                "visible": true,
+                "locked": false,
+                "pos": { "x": 0.0, "y": 0.0 },
+                "scale": { "x": 1.0, "y": 1.0 },
+                "rot": 0.0,
+                "align": 5,
+                "bounds_type": 2,
+                "bounds_align": 0,
+                "bounds": { "x": canvas_w, "y": canvas_h },
+                "crop_left": 0,
+                "crop_top": 0,
+                "crop_right": 0,
+                "crop_bottom": 0
+            }),
+            json!({
+                "id": 3,
+                "name": "Game Audio",
+                "visible": true,
+                "locked": false
+            }),
+        ];
+
         let mut sources = vec![
             json!({
                 "id": "monitor_capture",
+                "versioned_id": "monitor_capture",
                 "name": "Desktop Fallback",
-                "settings": { "capture_cursor": true }
+                "settings": {
+                    "method": 2,
+                    "capture_cursor": true,
+                    "force_sdr": true
+                }
             }),
             json!({
                 "id": "game_capture",
+                "versioned_id": "game_capture",
                 "name": "League of Legends Capture",
                 "settings": {
                     "capture_mode": "window",
                     "window": "League of Legends (TM) Client:RiotWindowClass:League of Legends.exe",
+                    "priority": 2,
                     "capture_cursor": true,
-                    "allow_transparency": false
+                    "allow_transparency": false,
+                    "anti_cheat_hook": true,
+                    "hook_rate": 2,
+                    "srgb_color_space": false
                 }
             }),
             json!({
                 "id": "wasapi_output_capture",
+                "versioned_id": "wasapi_output_capture",
                 "name": "Game Audio",
+                "mixers": 255,
+                "volume": 1.0,
+                "muted": false,
                 "settings": { "device_id": "default" }
             }),
         ];
         if capture_mic {
+            scene_items.push(json!({
+                "id": 4,
+                "name": "Microphone",
+                "visible": true,
+                "locked": false
+            }));
             sources.push(json!({
                 "id": "wasapi_input_capture",
+                "versioned_id": "wasapi_input_capture",
                 "name": "Microphone",
+                "mixers": 255,
+                "volume": 1.0,
+                "muted": false,
                 "settings": { "device_id": "default" }
             }));
         }
 
+        sources.push(json!({
+            "id": "scene",
+            "versioned_id": "scene",
+            "name": "League Match",
+            "settings": {
+                "id_counter": 5,
+                "custom_size": false,
+                "items": scene_items
+            }
+        }));
+
         let scene_json = json!({
             "current_scene": "League Match",
             "current_program_scene": "League Match",
+            "scene_order": [{ "name": "League Match" }],
             "name": "Leagutility",
             "sources": sources
         });
@@ -653,6 +781,9 @@ impl ObsBridge {
         if let Some(dir) = body.output_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             guard.output_dir = Some(PathBuf::from(dir));
         }
+        if let Some(auto_clip) = body.auto_clip_kills {
+            guard.auto_clip_kills = auto_clip;
+        }
 
         let width = guard.width;
         let height = guard.height;
@@ -685,25 +816,86 @@ impl ObsBridge {
         }
 
         if self.probe_ws().await {
+            let out_str = out_dir.to_string_lossy().replace('\\', "/");
+            let rec_encoder = Self::resolve_rec_encoder(&encoder);
             let _ = self
                 .send_obs_request_with_data(
-                    "SetVideoSettings",
+                    "SetRecordDirectory",
+                    Some(json!({ "recordDirectory": out_str })),
+                )
+                .await;
+            let _ = self
+                .send_obs_request_with_data(
+                    "SetProfileParameter",
                     Some(json!({
-                        "fpsNumerator": fps,
-                        "fpsDenominator": 1,
-                        "baseWidth": width,
-                        "baseHeight": height,
-                        "outputWidth": width,
-                        "outputHeight": height,
+                        "parameterCategory": "SimpleOutput",
+                        "parameterName": "FilePath",
+                        "parameterValue": out_str,
                     })),
                 )
                 .await;
+            let _ = self
+                .send_obs_request_with_data(
+                    "SetProfileParameter",
+                    Some(json!({
+                        "parameterCategory": "SimpleOutput",
+                        "parameterName": "RecEncoder",
+                        "parameterValue": rec_encoder,
+                    })),
+                )
+                .await;
+            let _ = self
+                .send_obs_request_with_data(
+                    "SetInputMute",
+                    Some(json!({
+                        "inputName": "Microphone",
+                        "inputMuted": !capture_mic,
+                    })),
+                )
+                .await;
+
+            if !self.is_recording().await {
+                let _ = self
+                    .send_obs_request_with_data(
+                        "SetVideoSettings",
+                        Some(json!({
+                            "fpsNumerator": fps,
+                            "fpsDenominator": 1,
+                            "baseWidth": width,
+                            "baseHeight": height,
+                            "outputWidth": width,
+                            "outputHeight": height,
+                        })),
+                    )
+                    .await;
+            }
         }
     }
 
     pub async fn shutdown_sidecar(&self) {
-        if self.probe_ws().await && self.is_recording().await {
-            let _ = self.send_obs_request("StopRecord").await;
+        if self.probe_ws().await {
+            let active_rec = self
+                .send_obs_request("GetRecordStatus")
+                .await
+                .ok()
+                .and_then(|d| d.get("outputActive").and_then(Value::as_bool))
+                .unwrap_or(false);
+            if active_rec || self.is_recording().await {
+                let _ = self.send_obs_request("StopRecord").await;
+                for _ in 0..10 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let still_active = self
+                        .send_obs_request("GetRecordStatus")
+                        .await
+                        .ok()
+                        .and_then(|d| d.get("outputActive").and_then(Value::as_bool))
+                        .unwrap_or(false);
+                    if !still_active {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
         }
         let child = {
             let mut guard = self.inner.lock().await;
@@ -769,7 +961,7 @@ impl ObsBridge {
         String::new()
     }
 
-    async fn wait_for_ws(&self, max_ms: u64) -> bool {
+    pub async fn wait_for_ws(&self, max_ms: u64) -> bool {
         let steps = (max_ms / 400).max(1);
         for _ in 0..steps {
             if self.probe_ws().await {
@@ -1148,5 +1340,324 @@ impl ObsBridge {
             return Err("FFmpeg exited with an error while trimming the clip.".to_string());
         }
         Ok(out_path.to_string_lossy().to_string())
+    }
+
+    pub async fn export_discord_compressed_clip(
+        source_path: &Path,
+        start_sec: f64,
+        end_sec: f64,
+        title: Option<&str>,
+    ) -> Result<PathBuf, String> {
+        let Some(ffmpeg) = Self::find_ffmpeg_executable() else {
+            return Err("FFmpeg binary not found for Discord clip compression.".to_string());
+        };
+
+        let start = start_sec.max(0.0);
+        let dur = (end_sec - start).clamp(1.0, 90.0);
+        // Target ~8.8 MB total (under Discord's 10 MB standard upload limit), reserving 96 kbps for AAC audio
+        let total_bits = 8_800_000_f64 * 8.0;
+        let audio_kbps = 96_u32;
+        let video_kbps = (((total_bits / dur) / 1000.0) - audio_kbps as f64)
+            .clamp(350.0, 4500.0) as u32;
+
+        let safe_title: String = title
+            .unwrap_or("Leagutility_Clip")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .take(36)
+            .collect();
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let out_path = std::env::temp_dir().join(format!(
+            "{}_{}.mp4",
+            if safe_title.is_empty() { "Leagutility_Clip" } else { &safe_title },
+            ts
+        ));
+
+        let mut cmd = Command::new(&ffmpeg);
+        cmd.arg("-y")
+            .arg("-ss")
+            .arg(format!("{start:.2}"))
+            .arg("-i")
+            .arg(source_path)
+            .arg("-t")
+            .arg(format!("{dur:.2}"))
+            .arg("-vf")
+            .arg("scale='min(1280,iw)':-2")
+            .arg("-c:v")
+            .arg("libx264")
+            .arg("-preset")
+            .arg("veryfast")
+            .arg("-b:v")
+            .arg(format!("{video_kbps}k"))
+            .arg("-maxrate")
+            .arg(format!("{}k", (video_kbps as f64 * 1.2) as u32))
+            .arg("-bufsize")
+            .arg(format!("{}k", video_kbps * 2))
+            .arg("-pix_fmt")
+            .arg("yuv420p")
+            .arg("-c:a")
+            .arg("aac")
+            .arg("-b:a")
+            .arg(format!("{audio_kbps}k"))
+            .arg("-movflags")
+            .arg("+faststart")
+            .arg(&out_path);
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let status = cmd
+            .status()
+            .await
+            .map_err(|_| "Could not run FFmpeg to compress clip for Discord.".to_string())?;
+        if !status.success() {
+            let _ = std::fs::remove_file(&out_path);
+            return Err("FFmpeg could not compress this video for Discord.".to_string());
+        }
+        Ok(out_path)
+    }
+
+    pub async fn auto_extract_match_highlights(
+        source_path: &Path,
+        output_dir: &Path,
+        champion: &str,
+        events: &[ParsedTimelineEvent],
+    ) -> Vec<String> {
+        let mut windows: Vec<(f64, f64, String)> = Vec::new();
+        let mut last_sec: i64 = -30;
+        for ev in events {
+            if ev.category != "kills" {
+                continue;
+            }
+            if ev.seconds - last_sec < 14 {
+                continue;
+            }
+            last_sec = ev.seconds;
+            let start = (ev.seconds - 10).max(0) as f64;
+            let end = (ev.seconds + 5) as f64;
+            windows.push((start, end, format!("{champion}_Kill_{}s", ev.seconds)));
+            if windows.len() >= 5 {
+                break;
+            }
+        }
+        if windows.len() < 3 {
+            let mut last_obj: i64 = -30;
+            for ev in events {
+                if !matches!(ev.category.as_str(), "baron" | "dragon" | "herald") {
+                    continue;
+                }
+                if ev.seconds - last_obj < 14 {
+                    continue;
+                }
+                last_obj = ev.seconds;
+                let start = (ev.seconds - 10).max(0) as f64;
+                let end = (ev.seconds + 5) as f64;
+                windows.push((
+                    start,
+                    end,
+                    format!("{champion}_{}_{}s", ev.category, ev.seconds),
+                ));
+                if windows.len() >= 5 {
+                    break;
+                }
+            }
+        }
+
+        let mut created = Vec::new();
+        for (start, end, title) in windows {
+            if let Ok(path) = Self::export_trimmed_clip(source_path, output_dir, start, end, Some(&title)).await {
+                created.push(path);
+            }
+        }
+        created
+    }
+
+    pub async fn is_auto_clip_kills_enabled(&self) -> bool {
+        self.inner.lock().await.auto_clip_kills
+    }
+
+    pub fn enforce_native_storage_cap(
+        output_dir: &Path,
+        cap_gb: u64,
+        pinned_names: &[String],
+    ) -> (usize, u64) {
+        if cap_gb == 0 || !output_dir.is_dir() {
+            return (0, 0);
+        }
+        let max_bytes = cap_gb.saturating_mul(1024 * 1024 * 1024);
+        let Ok(entries) = std::fs::read_dir(output_dir) else {
+            return (0, 0);
+        };
+
+        let mut total_bytes: u64 = 0;
+        let mut candidates: Vec<(PathBuf, String, u64, i64)> = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "mp4" | "mkv" | "webm" | "mov") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let size = meta.len();
+            total_bytes = total_bytes.saturating_add(size);
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            if !pinned_names.iter().any(|pin| pin == &name) && !name.starts_with("Clip_") {
+                candidates.push((p, name, size, modified));
+            }
+        }
+
+        if total_bytes <= max_bytes {
+            return (0, 0);
+        }
+
+        candidates.sort_by_key(|c| c.3);
+        let mut removed = 0usize;
+        let mut freed = 0u64;
+        for (path, _name, size, _mod) in candidates {
+            if total_bytes <= max_bytes {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                let mut manifest_os = path.as_os_str().to_os_string();
+                manifest_os.push(".leagutility.json");
+                let _ = std::fs::remove_file(PathBuf::from(manifest_os));
+                total_bytes = total_bytes.saturating_sub(size);
+                freed = freed.saturating_add(size);
+                removed += 1;
+            }
+        }
+        (removed, freed)
+    }
+
+    pub async fn get_diagnostics(&self) -> ObsCaptureDiagnostics {
+        let gpu_encoder = Self::detect_auto_rec_encoder().to_string();
+        let obs_running = self.probe_ws().await;
+
+        let mut game_audio_active = false;
+        let mut game_audio_muted = false;
+        let mut mic_active = false;
+        let mut mic_muted = false;
+
+        if obs_running {
+            if let Ok(res) = self
+                .send_obs_request_with_data("GetInputMute", Some(json!({ "inputName": "Game Audio" })))
+                .await
+            {
+                game_audio_active = true;
+                game_audio_muted = res.get("inputMuted").and_then(Value::as_bool).unwrap_or(false);
+            }
+            if let Ok(res) = self
+                .send_obs_request_with_data("GetInputMute", Some(json!({ "inputName": "Microphone" })))
+                .await
+            {
+                mic_active = true;
+                mic_muted = res.get("inputMuted").and_then(Value::as_bool).unwrap_or(false);
+            }
+        }
+
+        let ffmpeg_available = match Self::find_ffmpeg_executable() {
+            Some(p) if p.is_file() => true,
+            Some(p) => {
+                let mut cmd = Command::new(&p);
+                cmd.arg("-version");
+                #[cfg(target_os = "windows")]
+                {
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+                cmd.output().await.is_ok_and(|o| o.status.success())
+            }
+            None => false,
+        };
+
+        let (league_running, league_window_mode) = tokio::task::spawn_blocking(|| {
+            let mut running = false;
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                if let Ok(out) = std::process::Command::new("tasklist")
+                    .args(["/FI", "IMAGENAME eq League of Legends.exe", "/NH"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                {
+                    let txt = String::from_utf8_lossy(&out.stdout);
+                    running = txt.to_ascii_lowercase().contains("league of legends.exe");
+                }
+            }
+
+            let mut mode = if running {
+                "Unknown".to_string()
+            } else {
+                "NotRunning".to_string()
+            };
+
+            let mut cfg_candidates = vec![
+                PathBuf::from(r"C:\Riot Games\League of Legends\Config\game.cfg"),
+                PathBuf::from(r"D:\Riot Games\League of Legends\Config\game.cfg"),
+                PathBuf::from(r"E:\Riot Games\League of Legends\Config\game.cfg"),
+                PathBuf::from(r"F:\Riot Games\League of Legends\Config\game.cfg"),
+            ];
+            if let Some(local) = dirs::data_local_dir() {
+                cfg_candidates.push(local.join("Riot Games").join("League of Legends").join("Config").join("game.cfg"));
+            }
+            for cfg in cfg_candidates {
+                if let Ok(raw) = std::fs::read_to_string(&cfg) {
+                    for line in raw.lines() {
+                        let trimmed = line.trim();
+                        if let Some(val) = trimmed.strip_prefix("WindowMode=") {
+                            mode = match val.trim() {
+                                "0" => "Fullscreen".to_string(),
+                                "1" => "Windowed".to_string(),
+                                "2" => "Borderless".to_string(),
+                                _ => mode,
+                            };
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            (running, mode)
+        })
+        .await
+        .unwrap_or((false, "Unknown".to_string()));
+
+        ObsCaptureDiagnostics {
+            gpu_encoder,
+            obs_running,
+            game_audio_active,
+            game_audio_muted,
+            mic_active,
+            mic_muted,
+            league_running,
+            league_window_mode,
+            ffmpeg_available,
+        }
     }
 }

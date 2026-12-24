@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use crate::obs_bridge::ObsBridge;
 use crate::riot_client::{RIOT_ROUTING_HOST, RiotApiClient, RiotApiError};
 
 const LIVE_CLIENT_URL: &str = "https://127.0.0.1:2999/liveclientdata/activeplayer";
+const LIVE_EVENTS_URL: &str = "https://127.0.0.1:2999/liveclientdata/eventdata";
 const POLL_INTERVAL_MS: u64 = 5000;
 const POST_GAME_WAIT_MS: u64 = 8000;
 
@@ -26,6 +28,34 @@ struct ActivePlayerPayload {
     riot_id_game_name: Option<String>,
     #[serde(rename = "riotIdTagLine")]
     riot_id_tag_line: Option<String>,
+    #[serde(rename = "summonerName")]
+    summoner_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LiveEventsPayload {
+    #[serde(rename = "Events", default)]
+    events: Vec<LiveClientEvent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LiveClientEvent {
+    #[serde(rename = "EventID")]
+    event_id: i64,
+    #[serde(rename = "EventName")]
+    event_name: String,
+    #[serde(rename = "EventTime")]
+    event_time: f64,
+    #[serde(rename = "KillerName")]
+    killer_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LcuSummonerPayload {
+    #[serde(rename = "gameName")]
+    game_name: Option<String>,
+    #[serde(rename = "tagLine")]
+    tag_line: Option<String>,
 }
 
 struct WorkerInner {
@@ -40,6 +70,7 @@ struct WorkerInner {
     fetch_in_flight: bool,
     match_start_ms: Option<i64>,
     live_bookmarks: Vec<u64>,
+    seen_live_event_ids: Vec<i64>,
 }
 
 #[derive(Clone)]
@@ -52,7 +83,7 @@ pub struct RiotMatchWorker {
 
 impl RiotMatchWorker {
     pub fn new(riot: RiotApiClient, obs: ObsBridge) -> Self {
-        // Dedicated loopback-only client for League's self-signed localhost port 2999.
+        // Dedicated loopback-only client for League's self-signed localhost ports (2999 & LCU).
         let live_http = Client::builder()
             .danger_accept_invalid_certs(true)
             .timeout(Duration::from_millis(1800))
@@ -83,6 +114,7 @@ impl RiotMatchWorker {
                 fetch_in_flight: false,
                 match_start_ms: None,
                 live_bookmarks: Vec::new(),
+                seen_live_event_ids: Vec::new(),
             })),
         };
 
@@ -106,7 +138,7 @@ impl RiotMatchWorker {
                 }
 
                 match this.probe_active_player().await {
-                    Some(riot_id) => {
+                    Some((riot_id, summoner_name)) => {
                         let first_frame = !was_in_game;
                         was_in_game = true;
                         last_seen_id = Some(riot_id.clone());
@@ -120,6 +152,7 @@ impl RiotMatchWorker {
                             if first_frame {
                                 guard.match_start_ms = Some(Utc::now().timestamp_millis());
                                 guard.live_bookmarks.clear();
+                                guard.seen_live_event_ids.clear();
                             }
                         }
 
@@ -129,6 +162,9 @@ impl RiotMatchWorker {
                                 let _ = obs.start_recording().await;
                             });
                         }
+
+                        this.poll_live_events(&riot_id.game_name, summoner_name.as_deref())
+                            .await;
                     }
                     None => {
                         if was_in_game {
@@ -170,17 +206,22 @@ impl RiotMatchWorker {
         });
     }
 
-    async fn probe_active_player(&self) -> Option<RiotIdParts> {
+    async fn probe_active_player(&self) -> Option<(RiotIdParts, Option<String>)> {
         let res = self.live_http.get(LIVE_CLIENT_URL).send().await.ok()?;
         if !res.status().is_success() {
             return None;
         }
         let body = res.json::<ActivePlayerPayload>().await.ok()?;
+        let summoner_name = body
+            .summoner_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         if let (Some(g), Some(t)) = (body.riot_id_game_name, body.riot_id_tag_line) {
             let g = g.trim();
             let t = t.trim();
             if !g.is_empty() && !t.is_empty() {
-                return Some(RiotIdParts::new(g.to_string(), t.to_string()));
+                return Some((RiotIdParts::new(g.to_string(), t.to_string()), summoner_name));
             }
         }
         if let Some(raw) = body.riot_id {
@@ -188,11 +229,147 @@ impl RiotMatchWorker {
                 let g = g.trim();
                 let t = t.trim();
                 if !g.is_empty() && !t.is_empty() {
-                    return Some(RiotIdParts::new(g.to_string(), t.to_string()));
+                    return Some((RiotIdParts::new(g.to_string(), t.to_string()), summoner_name));
                 }
             }
         }
         None
+    }
+
+    async fn poll_live_events(&self, game_name: &str, summoner_name: Option<&str>) {
+        let Ok(res) = self.live_http.get(LIVE_EVENTS_URL).send().await else {
+            return;
+        };
+        if !res.status().is_success() {
+            return;
+        }
+        let Ok(payload) = res.json::<LiveEventsPayload>().await else {
+            return;
+        };
+
+        let mut guard = self.inner.lock().await;
+        for ev in payload.events {
+            if guard.seen_live_event_ids.contains(&ev.event_id) {
+                continue;
+            }
+            guard.seen_live_event_ids.push(ev.event_id);
+
+            let killer_matches = ev.killer_name.as_deref().is_some_and(|k| {
+                let k_trim = k.trim();
+                k_trim.eq_ignore_ascii_case(game_name)
+                    || summoner_name.is_some_and(|sn| k_trim.eq_ignore_ascii_case(sn))
+            });
+            let is_highlight_event = matches!(
+                ev.event_name.as_str(),
+                "DragonKill" | "BaronKill" | "HeraldKill"
+            ) || (matches!(ev.event_name.as_str(), "ChampionKill" | "Multikill")
+                && killer_matches);
+
+            if is_highlight_event {
+                let sec = ev.event_time.max(0.0).round() as u64;
+                if !guard
+                    .live_bookmarks
+                    .iter()
+                    .any(|&b| b.abs_diff(sec) < 4)
+                {
+                    guard.live_bookmarks.push(sec);
+                }
+            }
+        }
+    }
+
+    fn find_lcu_credentials() -> Option<(String, String)> {
+        let lockfile_paths = [
+            PathBuf::from(r"C:\Riot Games\League of Legends\lockfile"),
+            PathBuf::from(r"D:\Riot Games\League of Legends\lockfile"),
+            PathBuf::from(r"E:\Riot Games\League of Legends\lockfile"),
+            PathBuf::from(r"F:\Riot Games\League of Legends\lockfile"),
+        ];
+        for path in lockfile_paths {
+            if let Ok(raw) = std::fs::read_to_string(path) {
+                let parts: Vec<&str> = raw.trim().split(':').collect();
+                if parts.len() >= 4 {
+                    let port = parts[2].trim();
+                    let password = parts[3].trim();
+                    if !port.is_empty() && !password.is_empty() {
+                        return Some((port.to_string(), password.to_string()));
+                    }
+                }
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            if let Ok(out) = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    "(Get-CimInstance Win32_Process -Filter \"name='LeagueClientUx.exe'\").CommandLine",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                let cmdline = String::from_utf8_lossy(&out.stdout);
+                let extract = |flag: &str| -> Option<String> {
+                    let idx = cmdline.find(flag)?;
+                    let rest = &cmdline[idx + flag.len()..];
+                    let val: String = rest
+                        .chars()
+                        .take_while(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
+                        .collect();
+                    if val.is_empty() { None } else { Some(val) }
+                };
+                if let (Some(port), Some(token)) = (
+                    extract("--app-port="),
+                    extract("--remoting-auth-token="),
+                ) {
+                    return Some((port, token));
+                }
+            }
+        }
+        None
+    }
+
+    pub async fn detect_client_riot_id(&self) -> Result<RiotIdParts, String> {
+        if let Some((riot_id, _)) = self.probe_active_player().await {
+            return Ok(riot_id);
+        }
+
+        let creds = tokio::task::spawn_blocking(Self::find_lcu_credentials)
+            .await
+            .ok()
+            .flatten();
+
+        let Some((port, password)) = creds else {
+            return Err("League client is not running. Open the League of Legends client and try again.".to_string());
+        };
+
+        let url = format!("https://127.0.0.1:{port}/lol-summoner/v1/current-summoner");
+        let res = self
+            .live_http
+            .get(url)
+            .basic_auth("riot", Some(&password))
+            .send()
+            .await
+            .map_err(|_| "Could not reach the running League client.".to_string())?;
+
+        if !res.status().is_success() {
+            return Err("League client did not return the signed-in summoner yet.".to_string());
+        }
+
+        let payload = res
+            .json::<LcuSummonerPayload>()
+            .await
+            .map_err(|_| "Could not parse Riot ID from League client.".to_string())?;
+
+        let game_name = payload.game_name.unwrap_or_default().trim().to_string();
+        let tag_line = payload.tag_line.unwrap_or_default().trim().to_string();
+        if game_name.is_empty() || tag_line.is_empty() {
+            return Err("League client returned an incomplete Riot ID.".to_string());
+        }
+        Ok(RiotIdParts::new(game_name, tag_line))
     }
 
     pub async fn get_status(&self) -> WorkerStatus {
@@ -384,11 +561,29 @@ impl RiotMatchWorker {
             };
 
             if let Some(video_path_str) = self.obs.last_output_path().await {
+                let video_path = std::path::Path::new(&video_path_str);
                 ObsBridge::write_recording_manifest(
-                    std::path::Path::new(&video_path_str),
+                    video_path,
                     &parsed,
                     bookmarks,
                 );
+                if self.obs.is_auto_clip_kills_enabled().await && video_path.is_file() {
+                    if let Some(parent_dir) = video_path.parent() {
+                        let src = video_path.to_path_buf();
+                        let out = parent_dir.to_path_buf();
+                        let champ = parsed.champion_name.clone();
+                        let events = parsed.timeline_events.clone();
+                        tokio::spawn(async move {
+                            let _ = ObsBridge::auto_extract_match_highlights(
+                                &src,
+                                &out,
+                                &champ,
+                                &events,
+                            )
+                            .await;
+                        });
+                    }
+                }
             }
         }
     }

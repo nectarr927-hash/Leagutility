@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS } from './data/mockData';
 import type {
   DesktopConfigStatus,
   DesktopEventItem,
+  ObsCaptureDiagnostics,
   ObsRecordingFile,
   ParsedRiotMatch,
   RiotSummonerProfile,
@@ -33,6 +34,11 @@ import { adaptParsedRiotMatch } from './utils/riotAdapter';
 import { fetchLatestDDragonVersion } from './utils/championIcons';
 import { startScreenCapture, type ActiveCaptureSession } from './utils/screenRecorder';
 import {
+  playBookmarkCue,
+  playRecordStartCue,
+  playRecordStopCue,
+} from './utils/soundCue';
+import {
   deleteVod,
   enforceStorageCap,
   formatBytes,
@@ -41,6 +47,25 @@ import {
   saveVod,
   updateVodMeta,
 } from './utils/vodStorage';
+
+function matchesHotkeyEvent(e: KeyboardEvent, combo: string): boolean {
+  const parts = combo
+    .split('+')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+  const needCtrl = parts.includes('ctrl') || parts.includes('control');
+  const needAlt = parts.includes('alt');
+  const needShift = parts.includes('shift');
+  if (e.ctrlKey !== needCtrl || e.altKey !== needAlt || e.shiftKey !== needShift) {
+    return false;
+  }
+  const keyToken = parts.find(
+    (p) => p !== 'ctrl' && p !== 'control' && p !== 'alt' && p !== 'shift'
+  );
+  if (!keyToken) return false;
+  return e.key.toLowerCase() === keyToken;
+}
 
 function loadStorage<T>(key: string, fallback: T): T {
   try {
@@ -187,6 +212,11 @@ export default function App() {
   const [savingApiKey, setSavingApiKey] = useState(false);
   const [importingObsFile, setImportingObsFile] = useState<string | null>(null);
   const [exportingClip, setExportingClip] = useState(false);
+  const [autoClipping, setAutoClipping] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<ObsCaptureDiagnostics | null>(null);
+  const [testingCapture, setTestingCapture] = useState(false);
+  const [testClipStreamUrl, setTestClipStreamUrl] = useState<string | null>(null);
+  const [detectingClient, setDetectingClient] = useState(false);
   const [settingsRequestedTab, setSettingsRequestedTab] = useState<
     'account' | 'recording' | 'desktop' | 'discord' | 'appearance' | null
   >(null);
@@ -203,6 +233,7 @@ export default function App() {
   const lastImportedMatchIdRef = useRef<string | null>(null);
   const lastWorkerStateRef = useRef<string>('IDLE');
   const autoSyncedLaunchRef = useRef(false);
+  const syncedDesktopHotkeysRef = useRef(false);
   const lastObsRecordingRef = useRef(false);
   const autoScannedNativeRef = useRef(false);
   const liveBookmarksRef = useRef<number[]>([]);
@@ -588,33 +619,144 @@ export default function App() {
           if (Array.isArray(data.files)) setObsFiles(data.files);
         })
         .catch(() => {});
+
+      if (settings.storageCapGb > 0) {
+        const pinnedNames = nativeVods
+          .filter((v) => v.pinned && v.nativeFileName)
+          .map((v) => v.nativeFileName as string);
+        void apiFetch('/api/recorder/cleanup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            capGb: settings.storageCapGb,
+            pinnedNames,
+            dir: dir.trim() || undefined,
+          }),
+        })
+          .then(async (r) => {
+            if (!r.ok) return;
+            const c = (await r.json()) as { removed?: number };
+            if (c.removed && c.removed > 0) {
+              const res2 = await apiFetch(
+                `/api/recorder/obs-files${dir.trim() ? `?dir=${encodeURIComponent(dir.trim())}` : ''}`
+              );
+              if (res2.ok) {
+                const d2 = (await res2.json()) as { files?: ObsRecordingFile[] };
+                if (Array.isArray(d2.files)) setObsFiles(d2.files);
+              }
+            }
+          })
+          .catch(() => {});
+      }
     }
   }, [
     obsStatus?.available,
     obsStatus?.recording,
     isRecording,
     settings.obsOutputDir,
+    settings.storageCapGb,
     desktopConfig?.obsOutputDir,
+    nativeVods,
   ]);
 
   useEffect(() => {
     const shouldPollFast = Boolean(obsStatus?.engineInstalling);
+    const shouldPollStartup = Boolean(desktopConfig?.isTauri && !obsStatus?.available);
     const shouldPollNormal = Boolean(
       desktopConfig?.isTauri || obsStatus?.recording || workerStatus?.state === 'IN_GAME'
     );
-    if (!shouldPollFast && !shouldPollNormal) return;
-    const intervalMs = shouldPollFast ? 1200 : 3000;
+    if (!shouldPollFast && !shouldPollStartup && !shouldPollNormal) return;
+    const intervalMs = shouldPollFast ? 1200 : shouldPollStartup ? 1500 : 3000;
     const id = window.setInterval(() => {
       void refreshObsStatus();
     }, intervalMs);
     return () => window.clearInterval(id);
   }, [
     obsStatus?.engineInstalling,
+    obsStatus?.available,
     obsStatus?.recording,
     desktopConfig?.isTauri,
     workerStatus?.state,
     refreshObsStatus,
   ]);
+
+  // Sync saved custom hotkeys to Tauri global shortcut daemon once on startup
+  useEffect(() => {
+    if (!desktopConfig?.isTauri || syncedDesktopHotkeysRef.current) return;
+    syncedDesktopHotkeysRef.current = true;
+    if (
+      settings.hotkeyRecord !== (desktopConfig.hotkeyRecord ?? 'F8') ||
+      settings.hotkeyBookmark !== (desktopConfig.hotkeyBookmark ?? 'F9')
+    ) {
+      void apiFetch('/api/desktop/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hotkeyRecord: settings.hotkeyRecord,
+          hotkeyBookmark: settings.hotkeyBookmark,
+        }),
+      }).catch(() => {});
+    }
+  }, [desktopConfig, settings.hotkeyRecord, settings.hotkeyBookmark]);
+
+  // Auto-match unlinked recordings to Riot matches by timestamp proximity
+  useEffect(() => {
+    if (vods.length === 0 || fetchedMatches.length === 0) return;
+    const matchesWithEnd = fetchedMatches.filter(
+      (m) => typeof m.gameEndTimestamp === 'number' && m.gameEndTimestamp > 0
+    );
+    if (matchesWithEnd.length === 0) return;
+
+    const matchOverrides: Record<string, string> = {};
+    for (const vod of vods) {
+      if (vod.matchId || vod.isClip) continue;
+      const candidate = matchesWithEnd.find((m) => {
+        const endTs = m.gameEndTimestamp as number;
+        const closeInTime = Math.abs(vod.createdAt - endTs) <= 360_000;
+        const closeDuration =
+          vod.durationSec > 0 && m.durationSeconds > 0
+            ? Math.abs(vod.durationSec - m.durationSeconds) <= 240
+            : true;
+        return closeInTime && closeDuration;
+      });
+      if (candidate) {
+        matchOverrides[vod.id] = candidate.id;
+      }
+    }
+
+    const entries = Object.entries(matchOverrides);
+    if (entries.length === 0) return;
+
+    const nativeEntries = entries.filter(([vid]) => vid.startsWith('native:'));
+    const idbEntries = entries.filter(([vid]) => !vid.startsWith('native:'));
+
+    if (nativeEntries.length > 0) {
+      setNativeVodOverrides((prev) => {
+        const next = { ...prev };
+        for (const [vid, mid] of nativeEntries) {
+          next[vid] = { ...next[vid], matchId: mid };
+        }
+        return next;
+      });
+    }
+    if (idbEntries.length > 0) {
+      setIdbVods((prev) =>
+        prev.map((v) => {
+          const mid = matchOverrides[v.id];
+          if (!mid) return v;
+          const updated = { ...v, matchId: mid };
+          void updateVodMeta(updated).catch(() => {});
+          return updated;
+        })
+      );
+    }
+    setFetchedMatches((prev) =>
+      prev.map((m) => {
+        const found = entries.find(([, mid]) => mid === m.id);
+        return found && !m.vodId ? { ...m, vodId: found[0] } : m;
+      })
+    );
+  }, [vods, fetchedMatches]);
 
   // Sync user's autoRecord toggle to the backend
   useEffect(() => {
@@ -633,7 +775,7 @@ export default function App() {
       });
   }, [settings.autoRecord]);
 
-  // Sync native capture preferences (resolution, fps, encoder, mic, replay buffer) to desktop OBS engine
+  // Sync native capture preferences (resolution, fps, encoder, mic, replay buffer, autoClipKills) to desktop OBS engine
   useEffect(() => {
     if (!desktopConfig?.isTauri && !obsStatus?.available) return;
     apiFetch('/api/recorder/settings', {
@@ -645,6 +787,7 @@ export default function App() {
         encoder: settings.encoder,
         captureMic: settings.captureMic,
         replayBufferSec: settings.replayBufferSec,
+        autoClipKills: settings.autoClipKills,
         outputDir: settings.obsOutputDir || desktopConfig?.obsOutputDir || undefined,
       }),
     })
@@ -663,6 +806,7 @@ export default function App() {
     settings.encoder,
     settings.captureMic,
     settings.replayBufferSec,
+    settings.autoClipKills,
     settings.obsOutputDir,
   ]);
 
@@ -699,6 +843,18 @@ export default function App() {
         ) {
           lastImportedMatchIdRef.current = data.latestParsedMatch.matchId;
           mergeParsedMatch(data.latestParsedMatch, false);
+          if (desktopConfig?.isTauri || obsStatus?.available) {
+            const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+            void apiFetch(
+              `/api/recorder/obs-files${targetDir.trim() ? `?dir=${encodeURIComponent(targetDir.trim())}` : ''}`
+            )
+              .then(async (r) => {
+                if (!r.ok) return;
+                const scanned = (await r.json()) as { files?: ObsRecordingFile[] };
+                if (Array.isArray(scanned.files)) setObsFiles(scanned.files);
+              })
+              .catch(() => {});
+          }
         }
       } catch {
         // Backend offline
@@ -712,7 +868,13 @@ export default function App() {
       active = false;
       window.clearInterval(id);
     };
-  }, [mergeParsedMatch]);
+  }, [
+    mergeParsedMatch,
+    desktopConfig?.isTauri,
+    desktopConfig?.obsOutputDir,
+    obsStatus?.available,
+    settings.obsOutputDir,
+  ]);
 
   const handleToggleWorker = useCallback(async () => {
     const nextEnabled = !(workerStatus?.running ?? false);
@@ -821,19 +983,55 @@ export default function App() {
     handleFetchLatestMatch,
   ]);
 
-  // Storage cap enforcement helper
+  // Storage cap enforcement helper (IndexedDB + native OBS disk folder)
   const runStorageCleanup = useCallback(
     async (capGb: number, silentIfNone = false) => {
+      let totalRemoved = 0;
+      let totalFreed = 0;
       try {
         const res = await enforceStorageCap(capGb);
         if (res.removedIds.length > 0) {
+          totalRemoved += res.removedIds.length;
+          totalFreed += res.freedBytes;
           const removedSet = new Set(res.removedIds);
           setIdbVods((prev) => prev.filter((v) => !removedSet.has(v.id)));
           setActiveVodId((curr) => (curr && removedSet.has(curr) ? null : curr));
+        }
+
+        if ((desktopConfig?.isTauri || obsStatus?.available) && capGb > 0) {
+          const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+          const pinnedNames = nativeVods
+            .filter((v) => v.pinned && v.nativeFileName)
+            .map((v) => v.nativeFileName as string);
+          const nativeRes = await apiFetch('/api/recorder/cleanup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              capGb,
+              pinnedNames,
+              dir: targetDir.trim() || undefined,
+            }),
+          });
+          if (nativeRes.ok) {
+            const c = (await nativeRes.json()) as { removed?: number; freedBytes?: number };
+            if (c.removed && c.removed > 0) {
+              totalRemoved += c.removed;
+              totalFreed += c.freedBytes ?? 0;
+              const qs = targetDir.trim() ? `?dir=${encodeURIComponent(targetDir.trim())}` : '';
+              const rescan = await apiFetch(`/api/recorder/obs-files${qs}`);
+              if (rescan.ok) {
+                const d = (await rescan.json()) as { files?: ObsRecordingFile[] };
+                if (Array.isArray(d.files)) setObsFiles(d.files);
+              }
+            }
+          }
+        }
+
+        if (totalRemoved > 0) {
           showToast(
-            `Auto-cleanup removed ${res.removedIds.length} oldest unpinned ${
-              res.removedIds.length === 1 ? 'recording' : 'recordings'
-            } (${formatBytes(res.freedBytes)} freed)`
+            `Auto-cleanup removed ${totalRemoved} oldest unpinned ${
+              totalRemoved === 1 ? 'recording' : 'recordings'
+            } (${formatBytes(totalFreed)} freed)`
           );
         } else if (!silentIfNone) {
           showToast('Storage is already within your cap.');
@@ -842,7 +1040,14 @@ export default function App() {
         // Ignore storage errors
       }
     },
-    [showToast]
+    [
+      desktopConfig?.isTauri,
+      desktopConfig?.obsOutputDir,
+      obsStatus?.available,
+      settings.obsOutputDir,
+      nativeVods,
+      showToast,
+    ]
   );
 
   // Elapsed recording timer
@@ -891,6 +1096,8 @@ export default function App() {
       obsOutputDir?: string;
       autostartEnabled?: boolean;
       globalHotkeysEnabled?: boolean;
+      hotkeyRecord?: string;
+      hotkeyBookmark?: string;
     }) => {
       try {
         const res = await apiFetch('/api/desktop/settings', {
@@ -1029,14 +1236,16 @@ export default function App() {
       };
       if (data.status) setObsStatus(data.status);
       if (res.ok && data.ok) {
-        showToast(`Instant ${settings.replayBufferSec}s Replay Buffer armed (F9 to clip)`);
+        showToast(
+          `Instant ${settings.replayBufferSec}s Replay Buffer armed (${settings.hotkeyBookmark} to clip)`
+        );
       } else {
         showToast(data.error || 'Could not start Replay Buffer.');
       }
     } catch {
       showToast('Could not reach native recording engine.');
     }
-  }, [settings.replayBufferSec, showToast]);
+  }, [settings.replayBufferSec, settings.hotkeyBookmark, showToast]);
 
   const handleSaveReplayClip = useCallback(async () => {
     try {
@@ -1049,16 +1258,179 @@ export default function App() {
       };
       if (data.status) setObsStatus(data.status);
       if (res.ok && data.ok) {
+        playBookmarkCue(settings.soundCuesEnabled);
         const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
         void handleScanObsFolder(targetDir);
-        showToast(`Saved ${settings.replayBufferSec}s highlight clip to Clips/ (F9)`);
+        showToast(
+          `Saved ${settings.replayBufferSec}s highlight clip to Clips/ (${settings.hotkeyBookmark})`
+        );
       } else {
         showToast(data.error || 'Could not save instant replay clip.');
       }
     } catch {
       showToast('Could not reach native recording engine.');
     }
-  }, [settings.replayBufferSec, settings.obsOutputDir, desktopConfig?.obsOutputDir, handleScanObsFolder, showToast]);
+  }, [
+    settings.replayBufferSec,
+    settings.hotkeyBookmark,
+    settings.soundCuesEnabled,
+    settings.obsOutputDir,
+    desktopConfig?.obsOutputDir,
+    handleScanObsFolder,
+    showToast,
+  ]);
+
+  const handleFetchDiagnostics = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/recorder/diagnostics');
+      if (!res.ok) return;
+      const data = (await res.json()) as ObsCaptureDiagnostics;
+      setDiagnostics(data);
+    } catch {
+      // Ignore diagnostics failure
+    }
+  }, []);
+
+  const handleRunTestCapture = useCallback(async () => {
+    setTestingCapture(true);
+    setTestClipStreamUrl(null);
+    showToast('Recording a 5-second test clip…');
+    try {
+      const res = await apiFetch('/api/recorder/test', { method: 'POST' });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        fileName?: string | null;
+        status?: ObsStatusSnapshot;
+        error?: string;
+      };
+      if (data.status) setObsStatus(data.status);
+      if (!res.ok || !data.ok) {
+        showToast(data.error || '5-second test capture failed.');
+        return;
+      }
+      const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+      await handleScanObsFolder(targetDir);
+      if (data.fileName) {
+        const params = new URLSearchParams({ name: data.fileName });
+        if (targetDir.trim()) params.set('dir', targetDir.trim());
+        setTestClipStreamUrl(getStreamUrl(`/api/recorder/obs-file?${params.toString()}`));
+      }
+      void handleFetchDiagnostics();
+      showToast('5-second capture test saved! Preview below.');
+    } catch {
+      showToast('Could not reach native recording engine.');
+    } finally {
+      setTestingCapture(false);
+    }
+  }, [
+    settings.obsOutputDir,
+    desktopConfig?.obsOutputDir,
+    handleScanObsFolder,
+    handleFetchDiagnostics,
+    showToast,
+  ]);
+
+  const handleDetectRiotClient = useCallback(async (): Promise<string | null> => {
+    setDetectingClient(true);
+    setLookupError(null);
+    try {
+      const res = await apiFetch('/api/riot/detect-client');
+      const data = (await res.json()) as {
+        ok?: boolean;
+        riotId?: { full?: string };
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.riotId?.full) {
+        const msg =
+          data.error ||
+          'No running League Client detected. Open League or enter your Riot ID manually.';
+        setLookupError(msg);
+        showToast(msg);
+        return null;
+      }
+      showToast(`Detected signed-in Riot ID: ${data.riotId.full}`);
+      return data.riotId.full;
+    } catch {
+      showToast('Could not reach backend to detect League Client.');
+      return null;
+    } finally {
+      setDetectingClient(false);
+    }
+  }, [showToast]);
+
+  const handleOpenObsFolder = useCallback(
+    (nativeFileName?: string) => {
+      const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+      void apiFetch('/api/recorder/obs-file/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: nativeFileName || undefined,
+          dir: targetDir.trim() || undefined,
+        }),
+      }).catch(() => showToast('Could not open recordings folder.'));
+    },
+    [settings.obsOutputDir, desktopConfig?.obsOutputDir, showToast]
+  );
+
+  const handleAutoClipMatch = useCallback(
+    async (match: MatchRecord, vod: LocalVodMeta) => {
+      if (!vod.nativeFileName) {
+        showToast('Auto-clipping requires a native OBS recording file.');
+        return;
+      }
+      setAutoClipping(true);
+      try {
+        const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+        const allowedCats = new Set(['kills', 'baron', 'dragon', 'herald', 'grubs']);
+        const events = match.events
+          .filter((e) => allowedCats.has(e.category))
+          .map((e) => ({
+            id: e.id,
+            timestampMs: Math.round(e.seconds * 1000),
+            seconds: e.seconds,
+            category: e.category,
+            shortLabel: e.shortLabel,
+            label: e.label,
+          }));
+        if (events.length === 0) {
+          showToast('No kills or major objectives found on this match timeline.');
+          return;
+        }
+        const res = await apiFetch('/api/recorder/auto-clips', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sourceName: vod.nativeFileName,
+            champion: match.champion,
+            events,
+            dir: targetDir.trim() || undefined,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          count?: number;
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          showToast(data.error || 'Could not auto-clip highlights.');
+          return;
+        }
+        await handleScanObsFolder(targetDir);
+        const count = data.count ?? 0;
+        showToast(
+          count > 0
+            ? `Extracted ${count} MP4 highlight ${count === 1 ? 'clip' : 'clips'} to Clips/`
+            : 'No clips extracted (timestamps outside recording range).'
+        );
+      } catch {
+        showToast('Could not reach backend to extract clips.');
+      } finally {
+        setAutoClipping(false);
+      }
+    },
+    [settings.obsOutputDir, desktopConfig?.obsOutputDir, handleScanObsFolder, showToast]
+  );
 
   const handleExportNativeClip = useCallback(
     async (vod: LocalVodMeta, startSec: number, endSec: number, title: string) => {
@@ -1182,7 +1554,7 @@ export default function App() {
         }));
         const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
         const ss = String(clamped % 60).padStart(2, '0');
-        showToast(`Highlight bookmarked at ${mm}:${ss} (F9)`);
+        showToast(`Highlight bookmarked at ${mm}:${ss} (${settings.hotkeyBookmark})`);
         return;
       }
       const next: LocalVodMeta = {
@@ -1194,11 +1566,11 @@ export default function App() {
           setIdbVods((prev) => prev.map((v) => (v.id === vodId ? next : v)));
           const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
           const ss = String(clamped % 60).padStart(2, '0');
-          showToast(`Highlight bookmarked at ${mm}:${ss} (F9)`);
+          showToast(`Highlight bookmarked at ${mm}:${ss} (${settings.hotkeyBookmark})`);
         })
         .catch(() => showToast('Could not save bookmark.'));
     },
-    [vods, showToast]
+    [vods, settings.hotkeyBookmark, showToast]
   );
 
   const handleBookmarkHotkey = useCallback(() => {
@@ -1209,15 +1581,19 @@ export default function App() {
     if (isRecording) {
       const sec = Math.max(0, recordingSecondsRef.current);
       liveBookmarksRef.current = [...liveBookmarksRef.current, sec];
+      playBookmarkCue(settings.soundCuesEnabled);
       const mm = String(Math.floor(sec / 60)).padStart(2, '0');
       const ss = String(sec % 60).padStart(2, '0');
-      showToast(`Live highlight marked at ${mm}:${ss} (F9)`);
+      showToast(`Live highlight marked at ${mm}:${ss} (${settings.hotkeyBookmark})`);
       return;
     }
     if (activeVodId) {
+      playBookmarkCue(settings.soundCuesEnabled);
       handleAddVodBookmark(activeVodId, 0);
     } else {
-      showToast('Start recording (F8) or enable Replay Buffer before pressing F9');
+      showToast(
+        `Start recording (${settings.hotkeyRecord}) or enable Replay Buffer before pressing ${settings.hotkeyBookmark}`
+      );
     }
   }, [
     obsStatus?.available,
@@ -1226,6 +1602,9 @@ export default function App() {
     isRecording,
     activeVodId,
     handleAddVodBookmark,
+    settings.soundCuesEnabled,
+    settings.hotkeyRecord,
+    settings.hotkeyBookmark,
     showToast,
   ]);
 
@@ -1244,6 +1623,7 @@ export default function App() {
             setIsRecording(false);
             setRecordingSeconds(0);
             if (res.ok && data.ok) {
+              playRecordStopCue(settings.soundCuesEnabled);
               const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
               await handleScanObsFolder(targetDir);
               showToast('Match recording saved locally');
@@ -1262,10 +1642,13 @@ export default function App() {
             };
             if (data.status) setObsStatus(data.status);
             if (res.ok && data.ok) {
+              playRecordStartCue(settings.soundCuesEnabled);
               liveBookmarksRef.current = [];
               setRecordingSeconds(0);
               setIsRecording(true);
-              showToast('Native OBS recording started in background (F8 stop · F9 clip)');
+              showToast(
+                `Native OBS recording started in background (${settings.hotkeyRecord} stop · ${settings.hotkeyBookmark} clip)`
+              );
             } else {
               showToast(data.error || 'Could not start OBS recording.');
             }
@@ -1292,12 +1675,15 @@ export default function App() {
               };
               if (startData.status) setObsStatus(startData.status);
               if (startRes.ok && startData.ok) {
+                playRecordStartCue(settings.soundCuesEnabled);
                 setRecordingSeconds(0);
                 setIsRecording(true);
                 showToast('Native OBS recording started in background');
               }
             } else {
-              showToast('OBS engine launched — press F8 again in a moment to record.');
+              showToast(
+                `OBS engine launched — press ${settings.hotkeyRecord} again in a moment to record.`
+              );
             }
           })
           .catch(() => showToast('Could not start native OBS engine.'));
@@ -1359,6 +1745,7 @@ export default function App() {
 
         void saveVod(meta, result.blob)
           .then(async () => {
+            playRecordStopCue(settings.soundCuesEnabled);
             setIdbVods((prev) => [meta, ...prev]);
             setActiveVodId(id);
             if (targetMatchId) {
@@ -1382,12 +1769,15 @@ export default function App() {
       },
     }).then((session) => {
       if (!session) return;
+      playRecordStartCue(settings.soundCuesEnabled);
       activeCaptureRef.current = session;
       liveBookmarksRef.current = [];
       setRecordingSeconds(0);
       setLiveCaptureBytes(0);
       setIsRecording(true);
-      showToast('Browser preview recording started (F8 stop · F9 bookmark)');
+      showToast(
+        `Browser preview recording started (${settings.hotkeyRecord} stop · ${settings.hotkeyBookmark} bookmark)`
+      );
     });
   }, [
     obsStatus?.available,
@@ -1400,6 +1790,9 @@ export default function App() {
     settings.fps,
     settings.storageCapGb,
     settings.obsOutputDir,
+    settings.soundCuesEnabled,
+    settings.hotkeyRecord,
+    settings.hotkeyBookmark,
     selectedMatchId,
     handleScanObsFolder,
     runStorageCleanup,
@@ -1449,7 +1842,7 @@ export default function App() {
     showToast,
   ]);
 
-  // Window F8 & F9 hotkeys + Tauri global fullscreen shortcut event drain
+  // Window custom hotkeys + Tauri global fullscreen shortcut event drain
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1460,17 +1853,17 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (isInput) return;
-      if (e.key === 'F8') {
+      if (matchesHotkeyEvent(e, settings.hotkeyRecord)) {
         e.preventDefault();
         handleToggleRecording();
-      } else if (e.key === 'F9') {
+      } else if (matchesHotkeyEvent(e, settings.hotkeyBookmark)) {
         e.preventDefault();
         handleBookmarkHotkey();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleRecording, handleBookmarkHotkey]);
+  }, [settings.hotkeyRecord, settings.hotkeyBookmark, handleToggleRecording, handleBookmarkHotkey]);
 
   useEffect(() => {
     if (!desktopConfig?.isTauri || !settings.globalHotkeysEnabled) return;
@@ -1620,7 +2013,29 @@ export default function App() {
   const handleDeleteVod = useCallback(
     (vodId: string) => {
       if (vodId.startsWith('native:')) {
-        showToast('Manage native MP4 files directly in your Videos\\Leagutility folder.');
+        const fileName = vodId.slice('native:'.length);
+        const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+        void apiFetch('/api/recorder/obs-file/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            names: [fileName],
+            dir: targetDir.trim() || undefined,
+          }),
+        })
+          .then(async (res) => {
+            if (!res.ok) {
+              showToast('Could not delete native recording file.');
+              return;
+            }
+            setObsFiles((prev) => prev.filter((f) => f.name !== fileName));
+            if (activeVodId === vodId) setActiveVodId(null);
+            setFetchedMatches((prev) =>
+              prev.map((m) => (m.vodId === vodId ? { ...m, vodId: undefined } : m))
+            );
+            showToast('Deleted recording from disk');
+          })
+          .catch(() => showToast('Could not delete recording file.'));
         return;
       }
       void deleteVod(vodId)
@@ -1641,7 +2056,121 @@ export default function App() {
           showToast('Could not delete recording from browser storage.');
         });
     },
-    [activeVodId, showToast]
+    [activeVodId, settings.obsOutputDir, desktopConfig?.obsOutputDir, showToast]
+  );
+
+  const handleBulkDeleteVods = useCallback(
+    async (vodIds: string[]) => {
+      const nativeNames = vodIds
+        .filter((id) => id.startsWith('native:'))
+        .map((id) => id.slice('native:'.length));
+      const idbIds = vodIds.filter((id) => !id.startsWith('native:'));
+      let deletedCount = 0;
+
+      if (nativeNames.length > 0) {
+        const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+        try {
+          const res = await apiFetch('/api/recorder/obs-file/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              names: nativeNames,
+              dir: targetDir.trim() || undefined,
+            }),
+          });
+          if (res.ok) {
+            const d = (await res.json()) as { deleted?: string[] };
+            const deletedSet = new Set(d.deleted ?? nativeNames);
+            setObsFiles((prev) => prev.filter((f) => !deletedSet.has(f.name)));
+            deletedCount += deletedSet.size;
+          }
+        } catch {
+          // Continue with IDB deletions
+        }
+      }
+
+      if (idbIds.length > 0) {
+        const deletedIdb = new Set<string>();
+        for (const id of idbIds) {
+          try {
+            await deleteVod(id);
+            deletedIdb.add(id);
+            deletedCount += 1;
+          } catch {
+            // Skip failed item
+          }
+        }
+        if (deletedIdb.size > 0) {
+          setIdbVods((prev) => prev.filter((v) => !deletedIdb.has(v.id)));
+        }
+      }
+
+      const idSet = new Set(vodIds);
+      if (activeVodId && idSet.has(activeVodId)) {
+        setActiveVodId(null);
+      }
+      setFetchedMatches((prev) =>
+        prev.map((m) => (m.vodId && idSet.has(m.vodId) ? { ...m, vodId: undefined } : m))
+      );
+      showToast(
+        deletedCount > 0
+          ? `Deleted ${deletedCount} ${deletedCount === 1 ? 'recording' : 'recordings'}`
+          : 'No recordings deleted.'
+      );
+    },
+    [activeVodId, settings.obsOutputDir, desktopConfig?.obsOutputDir, showToast]
+  );
+
+  const handleRenameVod = useCallback(
+    async (vod: LocalVodMeta, newTitle: string) => {
+      const cleaned = newTitle.trim();
+      if (!cleaned) return;
+      if (vod.nativeFileName) {
+        const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+        try {
+          const res = await apiFetch('/api/recorder/obs-file/rename', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: vod.nativeFileName,
+              newName: cleaned,
+              dir: targetDir.trim() || undefined,
+            }),
+          });
+          const data = (await res.json()) as { ok?: boolean; name?: string; error?: string };
+          if (!res.ok || !data.ok || !data.name) {
+            showToast(data.error || 'Could not rename recording file.');
+            return;
+          }
+          const newId = `native:${data.name}`;
+          setNativeVodOverrides((prev) => {
+            const oldOverride = prev[vod.id];
+            if (!oldOverride) return prev;
+            const next = { ...prev, [newId]: oldOverride };
+            delete next[vod.id];
+            return next;
+          });
+          if (activeVodId === vod.id) {
+            setActiveVodId(newId);
+          }
+          await handleScanObsFolder(targetDir);
+          showToast(`Renamed file to ${data.name}`);
+        } catch {
+          showToast('Could not rename recording file.');
+        }
+        return;
+      }
+
+      const updated: LocalVodMeta = { ...vod, title: cleaned };
+      try {
+        await updateVodMeta(updated);
+        setIdbVods((prev) => prev.map((v) => (v.id === vod.id ? updated : v)));
+        showToast(`Renamed recording to "${cleaned}"`);
+      } catch {
+        showToast('Could not rename local recording.');
+      }
+    },
+    [activeVodId, settings.obsOutputDir, desktopConfig?.obsOutputDir, handleScanObsFolder, showToast]
   );
 
   const handleQuickSendMatch = (match: MatchRecord) => {
@@ -1654,7 +2183,48 @@ export default function App() {
     });
   };
 
-  const handleSendClip = async (title: string, channel: string, description: string) => {
+  const handleSendClip = async (
+    title: string,
+    channel: string,
+    description: string,
+    videoClip?: { sourceName: string; startSec: number; endSec: number }
+  ) => {
+    if (videoClip) {
+      if (!isValidDiscordWebhook(settings.webhookUrl)) {
+        showToast('Add a valid Discord webhook URL in Settings first.');
+        return;
+      }
+      const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+      try {
+        const res = await apiFetch('/api/discord/send-clip', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            webhookUrl: settings.webhookUrl,
+            title,
+            description,
+            content: `${channel} clip`,
+            sourceName: videoClip.sourceName,
+            startSec: videoClip.startSec,
+            endSec: videoClip.endSec,
+            dir: targetDir.trim() || undefined,
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; sizeBytes?: number; error?: string };
+        if (!res.ok || !data.ok) {
+          showToast(data.error || 'Could not upload compressed clip to Discord.');
+          return;
+        }
+        setDiscordSentCount((c) => c + 1);
+        showToast(
+          `Uploaded "${title}" (${formatBytes(data.sizeBytes ?? 0)}) to Discord!`
+        );
+      } catch {
+        showToast('Could not reach backend to upload video clip.');
+      }
+      return;
+    }
+
     const ok = await sendDiscordWebhook({
       title,
       description,
@@ -1922,7 +2492,7 @@ export default function App() {
               }`}
             >
               <kbd className="px-1.5 py-0.5 rounded bg-surface-container border border-outline-variant font-mono text-[10px] text-on-surface">
-                F8
+                {settings.hotkeyRecord}
               </kbd>
               <span>{isRecording ? 'Stop' : 'Record'}</span>
             </button>
@@ -1933,7 +2503,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-2 py-1 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer whitespace-nowrap"
             >
               <kbd className="px-1.5 py-0.5 rounded bg-surface-container border border-outline-variant font-mono text-[10px] text-on-surface">
-                F9
+                {settings.hotkeyBookmark}
               </kbd>
               <span className="inline-flex items-center gap-1">
                 <Bookmark className="w-3 h-3" aria-hidden="true" />
@@ -2037,7 +2607,7 @@ export default function App() {
               : 'border-outline-variant bg-surface-container-low text-on-surface'
           }`}
         >
-          {isRecording ? 'STOP F8' : 'REC F8'}
+          {isRecording ? `STOP ${settings.hotkeyRecord}` : `REC ${settings.hotkeyRecord}`}
         </button>
       </div>
 
@@ -2059,6 +2629,7 @@ export default function App() {
           onToggleWorker={() => void handleToggleWorker()}
           theme={settings.theme}
           showSidebarSnow={settings.showSidebarSnow}
+          hotkeyRecord={settings.hotkeyRecord}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
         />
@@ -2080,6 +2651,8 @@ export default function App() {
             linkedRiotId={linkedRiotId}
             summonerProfile={summonerProfile}
             lookupLoading={lookupLoading}
+            obsDir={settings.obsOutputDir || desktopConfig?.obsOutputDir || ''}
+            hotkeyRecord={settings.hotkeyRecord}
             onSyncAccount={handleSyncLinkedAccount}
             onOpenSettings={() => setActiveView('settings')}
             onToggleRecording={handleToggleRecording}
@@ -2092,6 +2665,9 @@ export default function App() {
             onClipVod={handleClipVod}
             onDownloadVod={handleDownloadVod}
             onDeleteVod={handleDeleteVod}
+            onBulkDeleteVods={handleBulkDeleteVods}
+            onRenameVod={handleRenameVod}
+            onOpenFolder={handleOpenObsFolder}
             onTogglePinVod={handleTogglePinVod}
             onImportVideoFile={handleImportVideoFile}
             onAttachVodToMatch={handleAttachVodToMatch}
@@ -2121,6 +2697,10 @@ export default function App() {
             onDeleteNote={handleDeleteNote}
             onAddVodBookmark={handleAddVodBookmark}
             onSaveBuildFromMatch={handleSaveBuildFromMatch}
+            autoClipping={autoClipping}
+            onAutoClipMatch={handleAutoClipMatch}
+            hotkeyRecord={settings.hotkeyRecord}
+            hotkeyBookmark={settings.hotkeyBookmark}
           />
         )}
 
@@ -2140,6 +2720,8 @@ export default function App() {
             onBackToReplay={() => setActiveView('replay')}
             onSendClip={handleSendClip}
             onNotify={showToast}
+            hotkeyRecord={settings.hotkeyRecord}
+            hotkeyBookmark={settings.hotkeyBookmark}
           />
         )}
 
@@ -2195,6 +2777,14 @@ export default function App() {
             onInstallObsEngine={handleInstallObsEngine}
             onStartReplayBuffer={handleStartReplayBuffer}
             onSaveReplayClip={handleSaveReplayClip}
+            diagnostics={diagnostics}
+            onFetchDiagnostics={handleFetchDiagnostics}
+            testingCapture={testingCapture}
+            testClipStreamUrl={testClipStreamUrl}
+            onRunTestCapture={handleRunTestCapture}
+            detectingClient={detectingClient}
+            onDetectRiotClient={handleDetectRiotClient}
+            onOpenObsFolder={() => handleOpenObsFolder()}
           />
         )}
         </div>

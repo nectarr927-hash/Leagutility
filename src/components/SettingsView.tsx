@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUpCircle,
   Download,
+  FolderOpen,
   FolderSearch,
   HardDrive,
   KeyRound,
@@ -13,8 +15,11 @@ import {
   Scissors,
   Send,
   Settings,
+  ShieldCheck,
   Unlink,
   User,
+  Video,
+  Volume2,
 } from 'lucide-react';
 import {
   DISCORD_CHANNELS,
@@ -24,6 +29,7 @@ import {
 } from '../data/mockData';
 import type {
   DesktopConfigStatus,
+  ObsCaptureDiagnostics,
   ObsRecordingFile,
   RiotSummonerProfile,
   UpdaterStatus,
@@ -66,6 +72,8 @@ interface SettingsViewProps {
     obsOutputDir?: string;
     autostartEnabled?: boolean;
     globalHotkeysEnabled?: boolean;
+    hotkeyRecord?: string;
+    hotkeyBookmark?: string;
   }) => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>, toastMessage?: string) => void;
   onTestWebhook: () => Promise<void>;
@@ -77,6 +85,14 @@ interface SettingsViewProps {
   onInstallObsEngine?: () => Promise<void>;
   onStartReplayBuffer?: () => Promise<void>;
   onSaveReplayClip?: () => Promise<void>;
+  diagnostics?: ObsCaptureDiagnostics | null;
+  onFetchDiagnostics?: () => Promise<void>;
+  testingCapture?: boolean;
+  testClipStreamUrl?: string | null;
+  onRunTestCapture?: () => Promise<void>;
+  detectingClient?: boolean;
+  onDetectRiotClient?: () => Promise<string | null>;
+  onOpenObsFolder?: () => void;
 }
 
 const RESOLUTIONS: ResolutionOption[] = ['720p', '1080p', '1440p', '4K'];
@@ -140,6 +156,14 @@ export function SettingsView({
   onInstallObsEngine,
   onStartReplayBuffer,
   onSaveReplayClip,
+  diagnostics,
+  onFetchDiagnostics,
+  testingCapture,
+  testClipStreamUrl,
+  onRunTestCapture,
+  detectingClient,
+  onDetectRiotClient,
+  onOpenObsFolder,
 }: SettingsViewProps) {
   const ddVersion = useDDragonVersion();
   const [activeTab, setActiveTab] = useState<
@@ -151,13 +175,65 @@ export function SettingsView({
       setActiveTab(requestedTab);
     }
   }, [requestedTab]);
+
+  useEffect(() => {
+    if (activeTab === 'recording') {
+      void onFetchDiagnostics?.();
+    }
+  }, [activeTab, onFetchDiagnostics]);
+
   const [riotIdInput, setRiotIdInput] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [obsDirDraft, setObsDirDraft] = useState(
     settings.obsOutputDir || desktopConfig?.obsOutputDir || ''
   );
+  useEffect(() => {
+    const nextDefault = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+    if (nextDefault) {
+      setObsDirDraft((prev) => (prev ? prev : nextDefault));
+    }
+  }, [settings.obsOutputDir, desktopConfig?.obsOutputDir]);
   const [syncCount, setSyncCount] = useState(5);
   const [iconFailed, setIconFailed] = useState(false);
+  const [capturingKeyFor, setCapturingKeyFor] = useState<'record' | 'bookmark' | null>(null);
+
+  useEffect(() => {
+    if (!capturingKeyFor) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setCapturingKeyFor(null);
+        return;
+      }
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      const parts: string[] = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      const rawKey = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      const allowedKey = /^F([1-9]|1[0-2])$/.test(rawKey)
+        ? rawKey
+        : /^[A-Z0-9]$/.test(rawKey)
+          ? rawKey
+          : ['Insert', 'Home', 'End', 'PageUp', 'PageDown', 'Pause', 'ScrollLock'].includes(rawKey)
+            ? rawKey
+            : null;
+      if (!allowedKey) return;
+      parts.push(allowedKey);
+      const combo = parts.join('+');
+      if (capturingKeyFor === 'record') {
+        onUpdateSettings({ hotkeyRecord: combo }, `Record hotkey set to ${combo}`);
+        void onUpdateDesktopSettings({ hotkeyRecord: combo });
+      } else {
+        onUpdateSettings({ hotkeyBookmark: combo }, `Bookmark hotkey set to ${combo}`);
+        void onUpdateDesktopSettings({ hotkeyBookmark: combo });
+      }
+      setCapturingKeyFor(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [capturingKeyFor, onUpdateSettings, onUpdateDesktopSettings]);
 
   const estMbPerMin = Math.round(
     RESOLUTION_SIZES[settings.resolution] * FPS_MULTIPLIERS[settings.fps]
@@ -331,6 +407,25 @@ export function SettingsView({
                 aria-label="Riot ID"
                 className="flex-1 px-3 py-2 rounded-md bg-surface-container-low border border-outline-variant font-mono text-[13px] text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
               />
+              {onDetectRiotClient && (
+                <button
+                  type="button"
+                  disabled={Boolean(detectingClient)}
+                  onClick={async () => {
+                    const detected = await onDetectRiotClient();
+                    if (detected) setRiotIdInput(detected);
+                  }}
+                  title="Read your signed-in Riot ID automatically from the running League Client"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary disabled:opacity-50 text-[12px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {detectingClient ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  <span>{detectingClient ? 'Detecting…' : 'Detect from Client'}</span>
+                </button>
+              )}
               <select
                 aria-label="Matches to import on link"
                 value={syncCount}
@@ -527,13 +622,33 @@ export function SettingsView({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary-tint border border-primary text-[12px] font-semibold text-on-primary-tint cursor-pointer"
                 >
                   <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Save {settings.replayBufferSec}s Clip (F9)</span>
+                  <span>Save {settings.replayBufferSec}s Clip ({settings.hotkeyBookmark})</span>
+                </button>
+              )}
+
+              {obsStatus?.available && onRunTestCapture && (
+                <button
+                  type="button"
+                  disabled={Boolean(testingCapture) || Boolean(obsStatus?.recording)}
+                  onClick={() => void onRunTestCapture()}
+                  title="Record a 5-second test clip right now to verify video & audio"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-container-low border border-outline-variant text-[12px] font-semibold text-on-surface hover:border-primary disabled:opacity-50 cursor-pointer"
+                >
+                  {testingCapture ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Video className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  )}
+                  <span>{testingCapture ? 'Recording 5s Test…' : 'Run 5s Test'}</span>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={onRefreshObsStatus}
+                onClick={() => {
+                  onRefreshObsStatus();
+                  void onFetchDiagnostics?.();
+                }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-surface-container-low border border-outline-variant text-[12px] text-on-surface hover:border-primary cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -541,6 +656,100 @@ export function SettingsView({
               </button>
             </div>
           </div>
+
+          {diagnostics && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2 p-3 rounded-md bg-surface-container-low border border-outline-variant">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-on-surface-variant mr-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
+                  Pre-Flight:
+                </span>
+                <span className="px-2 py-0.5 rounded bg-surface-container-lowest border border-outline-variant font-mono text-[11px] text-on-surface">
+                  Encoder: {diagnostics.gpuEncoder}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+                    diagnostics.obsRunning
+                      ? 'bg-secondary-container/40 border-secondary/40 text-on-secondary-container'
+                      : 'bg-surface-container-lowest border-outline-variant text-on-surface-variant'
+                  }`}
+                >
+                  OBS: {diagnostics.obsRunning ? 'Running' : 'Stopped'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+                    diagnostics.gameAudioMuted
+                      ? 'bg-error-container/50 border-error/40 text-on-error-container'
+                      : diagnostics.gameAudioActive
+                        ? 'bg-secondary-container/40 border-secondary/40 text-on-secondary-container'
+                        : 'bg-surface-container-lowest border-outline-variant text-on-surface-variant'
+                  }`}
+                >
+                  Desktop Audio: {diagnostics.gameAudioMuted ? 'Muted' : diagnostics.gameAudioActive ? 'Active' : 'Unknown'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+                    diagnostics.micMuted || !diagnostics.micActive
+                      ? 'bg-surface-container-lowest border-outline-variant text-on-surface-variant'
+                      : 'bg-secondary-container/40 border-secondary/40 text-on-secondary-container'
+                  }`}
+                >
+                  Mic: {diagnostics.micMuted ? 'Muted' : diagnostics.micActive ? 'Active' : 'Off'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+                    diagnostics.ffmpegAvailable
+                      ? 'bg-secondary-container/40 border-secondary/40 text-on-secondary-container'
+                      : 'bg-error-container/50 border-error/40 text-on-error-container'
+                  }`}
+                >
+                  FFmpeg: {diagnostics.ffmpegAvailable ? 'Ready' : 'Missing'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+                    diagnostics.leagueWindowMode === 'Fullscreen'
+                      ? 'bg-error-container/60 border-error/50 text-on-error-container'
+                      : diagnostics.leagueWindowMode === 'Borderless'
+                        ? 'bg-secondary-container/40 border-secondary/40 text-on-secondary-container'
+                        : 'bg-surface-container-lowest border-outline-variant text-on-surface-variant'
+                  }`}
+                >
+                  League: {diagnostics.leagueWindowMode}
+                </span>
+              </div>
+
+              {diagnostics.leagueWindowMode === 'Fullscreen' && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 px-3 py-2 rounded-md bg-error-container/60 border border-error/40 text-on-error-container text-[12px]"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    League of Legends is set to Fullscreen in <span className="font-mono">game.cfg</span>. Switch League to <strong>Borderless</strong> (ALT+ENTER or Video Settings) so Game Capture &amp; overlays hook cleanly without black frames.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {testClipStreamUrl && (
+            <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-semibold text-on-surface">
+                  5-Second Capture Test Preview
+                </span>
+                <span className="font-mono text-[11px] text-secondary">
+                  Confirm video &amp; audio play smoothly
+                </span>
+              </div>
+              <video
+                src={testClipStreamUrl}
+                controls
+                playsInline
+                className="w-full max-w-md aspect-video rounded bg-black border border-outline-variant"
+              />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-md bg-surface-container-low border border-outline-variant">
             <div className="min-w-0">
@@ -662,7 +871,7 @@ export function SettingsView({
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <span className="text-[12px] font-semibold text-on-surface-variant block">
-                    Instant Replay Clip Length (F9)
+                    Instant Replay Clip Length ({settings.hotkeyBookmark})
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -709,6 +918,35 @@ export function SettingsView({
                   }`}
                 >
                   {settings.captureMic ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div>
+                  <span className="text-[12px] font-semibold text-on-surface-variant block">
+                    Auto-clip kills &amp; multikills after each match
+                  </span>
+                  <span className="text-[11px] text-on-surface-variant">
+                    Automatically saves short MP4 highlights into Clips/ when a match ends
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.autoClipKills}
+                  onClick={() =>
+                    onUpdateSettings(
+                      { autoClipKills: !settings.autoClipKills },
+                      `Auto-clip kills ${!settings.autoClipKills ? 'enabled' : 'disabled'}`
+                    )
+                  }
+                  className={`inline-flex items-center px-3 py-1 rounded-md border font-mono text-[12px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                    settings.autoClipKills
+                      ? 'bg-primary-tint border-primary text-on-primary-tint'
+                      : 'bg-surface-container-high border-outline-variant text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {settings.autoClipKills ? 'ON' : 'OFF'}
                 </button>
               </div>
             </div>
@@ -814,6 +1052,16 @@ export function SettingsView({
                 )}
                 <span>Scan OBS Folder</span>
               </button>
+              {onOpenObsFolder && (
+                <button
+                  type="button"
+                  onClick={onOpenObsFolder}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[12px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Open Folder</span>
+                </button>
+              )}
             </div>
 
             {obsFilesError && (
@@ -911,10 +1159,10 @@ export function SettingsView({
           <div className="flex flex-wrap items-center justify-between gap-3 py-2 border-t border-outline-variant">
             <div className="min-w-0">
               <p className="text-[13px] font-semibold text-on-surface">
-                Global F8 &amp; F9 hotkeys in fullscreen
+                Global {settings.hotkeyRecord} &amp; {settings.hotkeyBookmark} hotkeys in fullscreen
               </p>
               <p className="text-[12px] text-on-surface-variant">
-                Press F8 to start/stop recording and F9 to bookmark a highlight while League is fullscreen.
+                Press {settings.hotkeyRecord} to start/stop recording and {settings.hotkeyBookmark} to bookmark or save a clip while League is fullscreen.
               </p>
             </div>
             <button
@@ -936,6 +1184,140 @@ export function SettingsView({
               }`}
             >
               {settings.globalHotkeysEnabled ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-3 border-t border-outline-variant">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-semibold text-on-surface-variant">
+                Start / Stop Recording Hotkey
+              </span>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Start or stop recording hotkey"
+                  value={settings.hotkeyRecord}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onUpdateSettings({ hotkeyRecord: val }, `Record hotkey set to ${val}`);
+                    void onUpdateDesktopSettings({ hotkeyRecord: val });
+                  }}
+                  className="flex-1 px-3 py-1.5 rounded-md bg-surface-container-low border border-outline-variant font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none cursor-pointer"
+                >
+                  {Array.from(
+                    new Set([
+                      settings.hotkeyRecord,
+                      'F6',
+                      'F7',
+                      'F8',
+                      'F9',
+                      'F10',
+                      'F11',
+                      'F12',
+                      'Ctrl+F8',
+                      'Alt+R',
+                    ])
+                  ).map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCapturingKeyFor((curr) => (curr === 'record' ? null : 'record'))
+                  }
+                  className={`px-3 py-1.5 rounded-md border font-mono text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                    capturingKeyFor === 'record'
+                      ? 'bg-primary-tint border-primary text-on-primary-tint'
+                      : 'bg-surface-container-low border-outline-variant text-on-surface hover:border-primary'
+                  }`}
+                >
+                  {capturingKeyFor === 'record' ? 'Press key…' : 'Set Key'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12px] font-semibold text-on-surface-variant">
+                Highlight Bookmark / Instant Clip Hotkey
+              </span>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Highlight bookmark hotkey"
+                  value={settings.hotkeyBookmark}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onUpdateSettings({ hotkeyBookmark: val }, `Bookmark hotkey set to ${val}`);
+                    void onUpdateDesktopSettings({ hotkeyBookmark: val });
+                  }}
+                  className="flex-1 px-3 py-1.5 rounded-md bg-surface-container-low border border-outline-variant font-mono text-[12px] text-on-surface focus:border-primary focus:outline-none cursor-pointer"
+                >
+                  {Array.from(
+                    new Set([
+                      settings.hotkeyBookmark,
+                      'F6',
+                      'F7',
+                      'F8',
+                      'F9',
+                      'F10',
+                      'F11',
+                      'F12',
+                      'Ctrl+F9',
+                      'Alt+C',
+                    ])
+                  ).map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCapturingKeyFor((curr) => (curr === 'bookmark' ? null : 'bookmark'))
+                  }
+                  className={`px-3 py-1.5 rounded-md border font-mono text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                    capturingKeyFor === 'bookmark'
+                      ? 'bg-primary-tint border-primary text-on-primary-tint'
+                      : 'bg-surface-container-low border-outline-variant text-on-surface hover:border-primary'
+                  }`}
+                >
+                  {capturingKeyFor === 'bookmark' ? 'Press key…' : 'Set Key'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 py-2 border-t border-outline-variant">
+            <div className="min-w-0 flex items-center gap-2.5">
+              <Volume2 className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-on-surface">
+                  Hotkey audio sound cues
+                </p>
+                <p className="text-[12px] text-on-surface-variant">
+                  Play a subtle chime when recording starts, stops, or marks a highlight clip.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.soundCuesEnabled}
+              onClick={() =>
+                onUpdateSettings(
+                  { soundCuesEnabled: !settings.soundCuesEnabled },
+                  `Sound cues ${!settings.soundCuesEnabled ? 'enabled' : 'muted'}`
+                )
+              }
+              className={`inline-flex items-center px-3 py-1.5 rounded-md border font-mono text-[12px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                settings.soundCuesEnabled
+                  ? 'bg-primary-tint border-primary text-on-primary-tint'
+                  : 'bg-surface-container-high border-outline-variant text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              {settings.soundCuesEnabled ? 'ON' : 'OFF'}
             </button>
           </div>
         </section>

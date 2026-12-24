@@ -182,6 +182,8 @@ pub struct DesktopConfigStatus {
     pub is_tauri: bool,
     pub autostart_enabled: bool,
     pub global_hotkeys_enabled: bool,
+    pub hotkey_record: String,
+    pub hotkey_bookmark: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,6 +218,8 @@ pub struct DesktopSettingsBody {
     pub obs_output_dir: Option<String>,
     pub autostart_enabled: Option<bool>,
     pub global_hotkeys_enabled: Option<bool>,
+    pub hotkey_record: Option<String>,
+    pub hotkey_bookmark: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -227,6 +231,7 @@ pub struct RecorderEngineSettingsBody {
     pub capture_mic: Option<bool>,
     pub replay_buffer_sec: Option<u32>,
     pub output_dir: Option<String>,
+    pub auto_clip_kills: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -237,6 +242,20 @@ pub struct ClipExportBody {
     pub end_sec: f64,
     pub title: Option<String>,
     pub dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsCaptureDiagnostics {
+    pub gpu_encoder: String,
+    pub obs_running: bool,
+    pub game_audio_active: bool,
+    pub game_audio_muted: bool,
+    pub mic_active: bool,
+    pub mic_muted: bool,
+    pub league_running: bool,
+    pub league_window_mode: String,
+    pub ffmpeg_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -25128,6 +25128,8 @@ async function createServer() {
     }
     res.json({ ok: true, outputPath: result.outputPath, status: await obsBridge.getStatus() });
   });
+  let configuredHotkeyRecord = "F8";
+  let configuredHotkeyBookmark = "F9";
   app.get("/api/config/desktop", (req, res) => {
     res.json({
       apiKeyConfigured: worker.getStatus().apiKeyConfigured,
@@ -25135,7 +25137,9 @@ async function createServer() {
       obsOutputDir: resolveObsOutputDir(),
       isTauri: false,
       autostartEnabled: false,
-      globalHotkeysEnabled: true
+      globalHotkeysEnabled: true,
+      hotkeyRecord: configuredHotkeyRecord,
+      hotkeyBookmark: configuredHotkeyBookmark
     });
   });
   app.post("/api/config/riot-key", (req, res) => {
@@ -25174,13 +25178,21 @@ async function createServer() {
     if (typeof req.body?.obsOutputDir === "string") {
       configuredObsOutputDir = req.body.obsOutputDir.trim();
     }
+    if (typeof req.body?.hotkeyRecord === "string" && req.body.hotkeyRecord.trim()) {
+      configuredHotkeyRecord = req.body.hotkeyRecord.trim();
+    }
+    if (typeof req.body?.hotkeyBookmark === "string" && req.body.hotkeyBookmark.trim()) {
+      configuredHotkeyBookmark = req.body.hotkeyBookmark.trim();
+    }
     res.json({
       apiKeyConfigured: worker.getStatus().apiKeyConfigured,
       canWriteApiKey: true,
       obsOutputDir: resolveObsOutputDir(),
       isTauri: false,
       autostartEnabled: false,
-      globalHotkeysEnabled: Boolean(req.body?.globalHotkeysEnabled ?? true)
+      globalHotkeysEnabled: Boolean(req.body?.globalHotkeysEnabled ?? true),
+      hotkeyRecord: configuredHotkeyRecord,
+      hotkeyBookmark: configuredHotkeyBookmark
     });
   });
   app.get("/api/desktop/events", (_req, res) => {
@@ -25240,6 +25252,164 @@ async function createServer() {
     res.status(400).json({
       error: "Native FFmpeg clip trimming is available in the Windows desktop app.",
       code: "CLIP_EXPORT_FAILED"
+    });
+  });
+  app.get("/api/recorder/diagnostics", async (_req, res) => {
+    const obsStatus = await obsBridge.getStatus();
+    res.json({
+      gpuEncoder: "auto",
+      obsRunning: obsStatus.available,
+      gameAudioActive: obsStatus.available,
+      gameAudioMuted: false,
+      micActive: false,
+      micMuted: false,
+      leagueRunning: worker.getStatus().state === "IN_GAME",
+      leagueWindowMode: "Unknown",
+      ffmpegAvailable: false
+    });
+  });
+  app.post("/api/recorder/test", (_req, res) => {
+    res.status(400).json({
+      ok: false,
+      error: "The 5-second native OBS capture test runs inside the Windows desktop app.",
+      code: "DESKTOP_ONLY"
+    });
+  });
+  app.post("/api/recorder/auto-clips", (_req, res) => {
+    res.status(400).json({
+      ok: false,
+      error: "Native FFmpeg highlight extraction runs inside the Windows desktop app.",
+      code: "DESKTOP_ONLY"
+    });
+  });
+  app.post("/api/recorder/cleanup", (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: "Local desktop only.", code: "LOOPBACK_ONLY" });
+      return;
+    }
+    const capGb = Number(req.body?.capGb) || 0;
+    const pinned = Array.isArray(req.body?.pinnedNames) ? req.body.pinnedNames.filter((n) => typeof n === "string") : [];
+    const baseDir = resolveObsOutputDir(req.body?.dir);
+    if (capGb <= 0 || !import_node_fs.default.existsSync(baseDir)) {
+      res.json({ ok: true, removed: 0, freedBytes: 0 });
+      return;
+    }
+    const maxBytes = capGb * 1024 * 1024 * 1024;
+    let totalBytes = 0;
+    const candidates = [];
+    for (const entry of import_node_fs.default.readdirSync(baseDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !VIDEO_EXTS.has(import_node_path.default.extname(entry.name).toLowerCase())) continue;
+      const full = import_node_path.default.join(baseDir, entry.name);
+      const st = import_node_fs.default.statSync(full);
+      totalBytes += st.size;
+      if (!pinned.includes(entry.name) && !entry.name.startsWith("Clip_")) {
+        candidates.push({ full, size: st.size, mtimeMs: st.mtimeMs });
+      }
+    }
+    candidates.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let removed = 0;
+    let freedBytes = 0;
+    for (const item of candidates) {
+      if (totalBytes <= maxBytes) break;
+      try {
+        import_node_fs.default.unlinkSync(item.full);
+        const manifest = `${item.full}.leagutility.json`;
+        if (import_node_fs.default.existsSync(manifest)) import_node_fs.default.unlinkSync(manifest);
+        totalBytes -= item.size;
+        freedBytes += item.size;
+        removed += 1;
+      } catch {
+      }
+    }
+    res.json({ ok: true, removed, freedBytes });
+  });
+  app.post("/api/recorder/obs-file/delete", (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: "Local desktop only.", code: "LOOPBACK_ONLY" });
+      return;
+    }
+    const names = Array.isArray(req.body?.names) ? req.body.names : [];
+    const baseDir = resolveObsOutputDir(req.body?.dir);
+    const deleted = [];
+    for (const raw of names.slice(0, 60)) {
+      if (typeof raw !== "string") continue;
+      const segments = raw.trim().replace(/\\/g, "/").split("/").filter(Boolean);
+      const valid = segments.length === 1 || segments.length === 2 && segments[0] === "Clips";
+      if (!valid || segments.some((s) => s === ".." || s === ".")) continue;
+      const full = import_node_path.default.resolve(baseDir, ...segments);
+      if (!full.startsWith(baseDir + import_node_path.default.sep) || !VIDEO_EXTS.has(import_node_path.default.extname(full).toLowerCase())) continue;
+      if (import_node_fs.default.existsSync(full)) {
+        try {
+          import_node_fs.default.unlinkSync(full);
+          const manifest = `${full}.leagutility.json`;
+          if (import_node_fs.default.existsSync(manifest)) import_node_fs.default.unlinkSync(manifest);
+          deleted.push(raw);
+        } catch {
+        }
+      }
+    }
+    res.json({ ok: true, deleted });
+  });
+  app.post("/api/recorder/obs-file/rename", (req, res) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({ error: "Local desktop only.", code: "LOOPBACK_ONLY" });
+      return;
+    }
+    const rawName = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\\/g, "/") : "";
+    const rawNew = typeof req.body?.newName === "string" ? req.body.newName.trim() : "";
+    const segments = rawName.split("/").filter(Boolean);
+    const valid = segments.length === 1 || segments.length === 2 && segments[0] === "Clips";
+    if (!rawName || !valid || segments.some((s) => s === ".." || s === ".")) {
+      res.status(400).json({ error: "Invalid recording file name.", code: "INVALID_FILENAME" });
+      return;
+    }
+    const safeStem = rawNew.replace(/[^a-zA-Z0-9 _-]+/g, "_").trim().slice(0, 80);
+    if (!safeStem) {
+      res.status(400).json({ error: "Enter a valid file name.", code: "INVALID_FILENAME" });
+      return;
+    }
+    const baseDir = resolveObsOutputDir(req.body?.dir);
+    const src = import_node_path.default.resolve(baseDir, ...segments);
+    const ext = import_node_path.default.extname(src).toLowerCase();
+    if (!src.startsWith(baseDir + import_node_path.default.sep) || !VIDEO_EXTS.has(ext) || !import_node_fs.default.existsSync(src)) {
+      res.status(404).json({ error: "Recording file not found.", code: "NOT_FOUND" });
+      return;
+    }
+    const dest = import_node_path.default.join(import_node_path.default.dirname(src), `${safeStem}${ext}`);
+    if (import_node_fs.default.existsSync(dest)) {
+      res.status(409).json({ error: "A file with that name already exists.", code: "FILE_EXISTS" });
+      return;
+    }
+    try {
+      import_node_fs.default.renameSync(src, dest);
+      const oldManifest = `${src}.leagutility.json`;
+      if (import_node_fs.default.existsSync(oldManifest)) import_node_fs.default.renameSync(oldManifest, `${dest}.leagutility.json`);
+      const nextRel = segments[0] === "Clips" ? `Clips/${safeStem}${ext}` : `${safeStem}${ext}`;
+      res.json({ ok: true, name: nextRel });
+    } catch {
+      res.status(500).json({ error: "Could not rename the file.", code: "RENAME_FAILED" });
+    }
+  });
+  app.post("/api/recorder/obs-file/open-folder", (_req, res) => {
+    res.json({ ok: false, desktopOnly: true });
+  });
+  app.get("/api/riot/detect-client", (_req, res) => {
+    const activeId = worker.getStatus().activeRiotId;
+    if (activeId) {
+      res.json({ ok: true, riotId: activeId });
+      return;
+    }
+    res.status(404).json({
+      ok: false,
+      error: "Auto-detecting the signed-in League client runs natively inside the Windows desktop app.",
+      code: "CLIENT_NOT_DETECTED"
+    });
+  });
+  app.post("/api/discord/send-clip", (_req, res) => {
+    res.status(400).json({
+      ok: false,
+      error: "Direct MP4 compression & upload uses FFmpeg inside the Windows desktop app.",
+      code: "DESKTOP_ONLY"
     });
   });
   app.get("/api/recorder/obs-files", (req, res) => {

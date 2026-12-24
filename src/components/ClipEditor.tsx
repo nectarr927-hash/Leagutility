@@ -37,18 +37,25 @@ interface ClipEditorProps {
   ) => Promise<void>;
   exportingClip?: boolean;
   onBackToReplay: () => void;
-  onSendClip: (title: string, channel: string, description: string) => Promise<void>;
+  onSendClip: (
+    title: string,
+    channel: string,
+    description: string,
+    videoClip?: { sourceName: string; startSec: number; endSec: number }
+  ) => Promise<void>;
   onNotify: (msg: string) => void;
+  hotkeyRecord?: string;
+  hotkeyBookmark?: string;
 }
 
-const CATEGORY_ORDER: { key: EventCategory; label: string }[] = [
+const BASE_CATEGORIES: { key: EventCategory; label: string }[] = [
   { key: 'kills', label: 'Kills' },
   { key: 'deaths', label: 'Deaths' },
   { key: 'baron', label: 'Baron' },
   { key: 'dragon', label: 'Dragon' },
   { key: 'grubs', label: 'Grubs' },
   { key: 'herald', label: 'Rift Herald' },
-  { key: 'bookmark', label: 'F9 Marks' },
+  { key: 'bookmark', label: 'Marks' },
 ];
 
 function formatSeconds(sec: number): string {
@@ -73,7 +80,16 @@ export function ClipEditor({
   onBackToReplay,
   onSendClip,
   onNotify,
+  hotkeyRecord = 'F8',
+  hotkeyBookmark = 'F9',
 }: ClipEditorProps) {
+  const CATEGORY_ORDER = useMemo(
+    () =>
+      BASE_CATEGORIES.map((c) =>
+        c.key === 'bookmark' ? { ...c, label: `${hotkeyBookmark} Marks` } : c
+      ),
+    [hotkeyBookmark]
+  );
   const [channel, setChannel] = useState(defaultChannel);
   const [clipTitle, setClipTitle] = useState(
     activeVod?.title ?? match?.clipTitle ?? 'Gameplay Clip'
@@ -85,10 +101,12 @@ export function ClipEditor({
   const [trimOutPct, setTrimOutPct] = useState(100);
   const [playheadPct, setPlayheadPct] = useState(0);
   const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [activeEventId, setActiveEventId] = useState<string | null>(null);
   const [activeEventLabel, setActiveEventLabel] = useState('Full clip');
   const [isPlaying, setIsPlaying] = useState(false);
   const [sending, setSending] = useState(false);
+  const [attachVideo, setAttachVideo] = useState(Boolean(activeVod?.nativeFileName));
   const [patchedReel, setPatchedReel] = useState<{
     segments: string;
     duration: string;
@@ -103,15 +121,17 @@ export function ClipEditor({
     setTrimOutPct(100);
     setPlayheadPct(0);
     setVideoDurationSec(activeVod?.durationSec ?? 0);
+    setVideoError(null);
     setActiveEventId(match?.events[0]?.id ?? null);
     setActiveEventLabel(activeVod ? activeVod.title : match?.events[0]?.label ?? 'Full clip');
     setPatchedReel(null);
     setIsPlaying(false);
+    setAttachVideo(Boolean(activeVod?.nativeFileName));
     if (videoRef.current) {
       videoRef.current.pause();
       videoRef.current.currentTime = 0;
     }
-  }, [activeVod?.id, match?.id, videoUrl]);
+  }, [activeVod?.id, activeVod?.nativeFileName, match?.id, videoUrl]);
 
   useEffect(() => {
     setChannel(defaultChannel);
@@ -132,10 +152,10 @@ export function ClipEditor({
         pct: Math.min(98, Math.max(2, Math.round((sec / Math.max(1, totalDurationSec)) * 100))),
         category: 'bookmark' as const,
         shortLabel: `${formatSeconds(sec)} Mark`,
-        label: `F9 highlight mark at ${formatSeconds(sec)}`,
+        label: `${hotkeyBookmark} highlight mark at ${formatSeconds(sec)}`,
       })),
     ].sort((a, b) => a.seconds - b.seconds);
-  }, [match?.events, activeVod?.bookmarks, activeVod?.id, totalDurationSec]);
+  }, [match?.events, activeVod?.bookmarks, activeVod?.id, totalDurationSec, hotkeyBookmark]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<EventCategory, number> = {
@@ -178,7 +198,7 @@ export function ClipEditor({
               No recording ready to clip
             </h1>
             <p className="text-[13px] text-on-surface-variant">
-              Record a gameplay video with F8 to trim, download, and share updates straight to your Discord webhook.
+              Record a gameplay video with {hotkeyRecord} to trim, download, and share updates straight to your Discord webhook.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               <button
@@ -187,7 +207,7 @@ export function ClipEditor({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container text-[13px] font-semibold cursor-pointer"
               >
                 <Video className="w-4 h-4" aria-hidden="true" />
-                <span>{isRecording ? 'Stop Recording (F8)' : 'Record Screen (F8)'}</span>
+                <span>{isRecording ? `Stop Recording (${hotkeyRecord})` : `Record Screen (${hotkeyRecord})`}</span>
               </button>
               <button
                 type="button"
@@ -289,7 +309,15 @@ export function ClipEditor({
   const handleSend = async () => {
     setSending(true);
     try {
-      await onSendClip(clipTitle || 'Untitled clip', channel, embedDescription);
+      const videoClip =
+        attachVideo && activeVod?.nativeFileName && selectedDurationSec > 0
+          ? {
+              sourceName: activeVod.nativeFileName,
+              startSec: inSeconds,
+              endSec: outSeconds,
+            }
+          : undefined;
+      await onSendClip(clipTitle || 'Untitled clip', channel, embedDescription, videoClip);
     } finally {
       setSending(false);
     }
@@ -371,22 +399,29 @@ export function ClipEditor({
             <article className="rounded-lg bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
               {/* Video Viewport */}
               <div className="relative bg-black aspect-video max-h-[450px] w-full overflow-hidden flex items-center justify-center">
-                {videoUrl ? (
+                {videoUrl && !videoError ? (
                   <>
                     <video
                       ref={videoRef}
                       src={videoUrl}
                       playsInline
                       onLoadedMetadata={(e) => {
+                        setVideoError(null);
                         const d = e.currentTarget.duration;
                         if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
+                      }}
+                      onError={() => {
+                        setIsPlaying(false);
+                        setVideoError(
+                          'Could not decode this clip in preview (file may be MKV/HEVC or incomplete). Use Download to inspect.'
+                        );
                       }}
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
                         if (!Number.isFinite(v.duration) || v.duration <= 0) return;
                         const pct = (v.currentTime / v.duration) * 100;
                         setPlayheadPct(pct);
-                        if (pct >= trimOutPct) {
+                        if (trimOutPct < 99.8 && pct >= trimOutPct) {
                           v.currentTime = (trimInPct / 100) * v.duration;
                         }
                       }}
@@ -407,6 +442,14 @@ export function ClipEditor({
                       </button>
                     )}
                   </>
+                ) : videoError ? (
+                  <div className="p-8 flex flex-col items-center justify-center text-center gap-2 max-w-md">
+                    <Film className="w-8 h-8 text-error" aria-hidden="true" />
+                    <p className="text-[13px] font-semibold text-on-surface">
+                      Clip preview unavailable
+                    </p>
+                    <p className="text-[12px] text-on-surface-variant">{videoError}</p>
+                  </div>
                 ) : (
                   <div className="p-8 flex flex-col items-center justify-center text-center gap-3">
                     <Film className="w-10 h-10 text-on-surface-variant" aria-hidden="true" />
@@ -419,7 +462,7 @@ export function ClipEditor({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-on-primary text-[12px] font-semibold cursor-pointer"
                     >
                       <Video className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{isRecording ? 'Stop Recording (F8)' : 'Record Match (F8)'}</span>
+                      <span>{isRecording ? `Stop Recording (${hotkeyRecord})` : `Record Match (${hotkeyRecord})`}</span>
                     </button>
                   </div>
                 )}
@@ -775,14 +818,45 @@ export function ClipEditor({
                 </select>
               </label>
 
+              {activeVod?.nativeFileName && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-md bg-surface-container-low border border-outline-variant cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={attachVideo}
+                    onChange={(e) => setAttachVideo(e.target.checked)}
+                    className="mt-0.5 w-3.5 h-3.5 rounded accent-primary cursor-pointer shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <span className="text-[12px] font-semibold text-on-surface block">
+                      Attach compressed MP4 (&lt;10 MB)
+                    </span>
+                    <span className="text-[11px] text-on-surface-variant block">
+                      Compresses trimmed range via FFmpeg (~8.8 MB MP4) &amp; uploads to Discord
+                    </span>
+                  </div>
+                </label>
+              )}
+
               <button
                 type="button"
                 disabled={sending || !webhookConfigured}
                 onClick={() => void handleSend()}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-[13px] font-semibold cursor-pointer"
               >
-                <Send className="w-4 h-4" aria-hidden="true" />
-                <span>{sending ? 'Sending…' : 'Send to Discord'}</span>
+                {sending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Send className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>
+                  {sending
+                    ? attachVideo && activeVod?.nativeFileName
+                      ? 'Compressing & Uploading…'
+                      : 'Sending…'
+                    : attachVideo && activeVod?.nativeFileName
+                      ? 'Upload Clip to Discord'
+                      : 'Send to Discord'}
+                </span>
               </button>
             </div>
           </aside>

@@ -161,10 +161,8 @@ fn main() {
                     *handle_guard = Some(app.handle().clone());
                 }
 
-                // Wire global F8 (record toggle) and F9 (live highlight bookmark) hotkeys
-                use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
-                let f8 = Shortcut::new(None, Code::F8);
-                let f9 = Shortcut::new(None, Code::F9);
+                // Wire customizable global record & highlight bookmark hotkeys
+                use tauri_plugin_global_shortcut::ShortcutState;
                 let desktop_hk = desktop_for_setup.clone();
                 let rt_hk = rt_for_setup.clone();
 
@@ -174,9 +172,23 @@ fn main() {
                             if event.state() != ShortcutState::Pressed {
                                 return;
                             }
-                            let kind = if shortcut == &f8 {
+                            let rec_str = desktop_hk
+                                .hotkey_record
+                                .read()
+                                .map(|g| g.clone())
+                                .unwrap_or_else(|_| "F8".to_string());
+                            let bm_str = desktop_hk
+                                .hotkey_bookmark
+                                .read()
+                                .map(|g| g.clone())
+                                .unwrap_or_else(|_| "F9".to_string());
+
+                            let rec_sc = crate::api::parse_shortcut_str(&rec_str);
+                            let bm_sc = crate::api::parse_shortcut_str(&bm_str);
+
+                            let kind = if rec_sc.as_ref() == Some(shortcut) {
                                 Some("toggle-record")
-                            } else if shortcut == &f9 {
+                            } else if bm_sc.as_ref() == Some(shortcut) {
                                 Some("bookmark")
                             } else {
                                 None
@@ -190,8 +202,7 @@ fn main() {
                         })
                         .build(),
                 )?;
-                let _ = app.global_shortcut().register(f8);
-                let _ = app.global_shortcut().register(f9);
+                crate::api::rebind_desktop_hotkeys(app.handle(), &desktop_for_setup);
 
                 // Register signed updater plugin only when pubkey + release endpoint are configured
                 let updater_configured = UpdaterRuntime::is_plugin_configured(app.handle());
@@ -219,6 +230,20 @@ fn main() {
             let _window = builder.build()?;
 
             let show_item = MenuItem::with_id(app, "show", "Open Leagutility", true, None::<&str>)?;
+            let toggle_rec = MenuItem::with_id(
+                app,
+                "toggle_rec",
+                "Start / Stop Recording",
+                true,
+                None::<&str>,
+            )?;
+            let save_clip = MenuItem::with_id(
+                app,
+                "save_clip",
+                "Save Instant Replay Clip",
+                true,
+                None::<&str>,
+            )?;
             let toggle_auto = MenuItem::with_id(
                 app,
                 "toggle_auto",
@@ -230,7 +255,18 @@ fn main() {
                 MenuItem::with_id(app, "open_cfg", "Open Config Folder", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &toggle_auto, &open_cfg, &sep, &quit_item])?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &show_item,
+                    &toggle_rec,
+                    &save_clip,
+                    &toggle_auto,
+                    &open_cfg,
+                    &sep,
+                    &quit_item,
+                ],
+            )?;
 
             let obs_for_menu = obs_bridge.clone();
             let obs_for_quit = obs_bridge.clone();
@@ -245,6 +281,22 @@ fn main() {
                             let _ = w.show();
                             let _ = w.set_focus();
                         }
+                    }
+                    "toggle_rec" => {
+                        let obs = obs_for_menu.clone();
+                        rt_handle.spawn(async move {
+                            if obs.is_recording().await {
+                                let _ = obs.stop_recording().await;
+                            } else {
+                                let _ = obs.start_recording().await;
+                            }
+                        });
+                    }
+                    "save_clip" => {
+                        let obs = obs_for_menu.clone();
+                        rt_handle.spawn(async move {
+                            let _ = obs.save_replay_clip().await;
+                        });
                     }
                     "toggle_auto" => {
                         let obs = obs_for_menu.clone();

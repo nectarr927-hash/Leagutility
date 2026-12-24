@@ -21,8 +21,8 @@ use url::Url;
 
 use crate::models::{
     ApiErrorBody, ClipExportBody, DesktopConfigStatus, DesktopEventItem, DesktopSettingsBody,
-    DiscordSendBody, ObsRecordingFile, RecorderEngineSettingsBody, RiotKeyBody,
-    RiotLookupRequest, ToggleBody,
+    DiscordSendBody, ObsRecordingFile, ParsedTimelineEvent, RecorderEngineSettingsBody,
+    RiotKeyBody, RiotLookupRequest, ToggleBody,
 };
 use crate::obs_bridge::ObsBridge;
 use crate::riot_client::RiotApiClient;
@@ -42,6 +42,8 @@ const ALLOWED_ORIGINS: &[&str] = &[
     "tauri://localhost",
     "http://localhost:1420",
     "http://127.0.0.1:1420",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
 ];
 
 #[derive(Clone)]
@@ -49,8 +51,129 @@ pub struct DesktopRuntime {
     pub obs_output_dir: Arc<RwLock<String>>,
     pub autostart_enabled: Arc<RwLock<bool>>,
     pub global_hotkeys_enabled: Arc<RwLock<bool>>,
+    pub hotkey_record: Arc<RwLock<String>>,
+    pub hotkey_bookmark: Arc<RwLock<String>>,
     pub events: Arc<Mutex<Vec<DesktopEventItem>>>,
     pub app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn parse_shortcut_str(raw: &str) -> Option<tauri_plugin_global_shortcut::Shortcut> {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let tokens: Vec<String> = trimmed
+        .split('+')
+        .map(|t| t.trim().to_ascii_uppercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+
+    let mut mods = Modifiers::empty();
+    for mod_tok in &tokens[..tokens.len() - 1] {
+        match mod_tok.as_str() {
+            "CTRL" | "CONTROL" => mods |= Modifiers::CONTROL,
+            "ALT" | "OPTION" => mods |= Modifiers::ALT,
+            "SHIFT" => mods |= Modifiers::SHIFT,
+            "META" | "SUPER" | "WIN" | "CMD" => mods |= Modifiers::SUPER,
+            _ => {}
+        }
+    }
+
+    let key = tokens.last()?.as_str();
+    let code = match key {
+        "F1" => Code::F1,
+        "F2" => Code::F2,
+        "F3" => Code::F3,
+        "F4" => Code::F4,
+        "F5" => Code::F5,
+        "F6" => Code::F6,
+        "F7" => Code::F7,
+        "F8" => Code::F8,
+        "F9" => Code::F9,
+        "F10" => Code::F10,
+        "F11" => Code::F11,
+        "F12" => Code::F12,
+        "A" => Code::KeyA,
+        "B" => Code::KeyB,
+        "C" => Code::KeyC,
+        "D" => Code::KeyD,
+        "E" => Code::KeyE,
+        "F" => Code::KeyF,
+        "G" => Code::KeyG,
+        "H" => Code::KeyH,
+        "I" => Code::KeyI,
+        "J" => Code::KeyJ,
+        "K" => Code::KeyK,
+        "L" => Code::KeyL,
+        "M" => Code::KeyM,
+        "N" => Code::KeyN,
+        "O" => Code::KeyO,
+        "P" => Code::KeyP,
+        "Q" => Code::KeyQ,
+        "R" => Code::KeyR,
+        "S" => Code::KeyS,
+        "T" => Code::KeyT,
+        "U" => Code::KeyU,
+        "V" => Code::KeyV,
+        "W" => Code::KeyW,
+        "X" => Code::KeyX,
+        "Y" => Code::KeyY,
+        "Z" => Code::KeyZ,
+        "0" => Code::Digit0,
+        "1" => Code::Digit1,
+        "2" => Code::Digit2,
+        "3" => Code::Digit3,
+        "4" => Code::Digit4,
+        "5" => Code::Digit5,
+        "6" => Code::Digit6,
+        "7" => Code::Digit7,
+        "8" => Code::Digit8,
+        "9" => Code::Digit9,
+        "INSERT" | "INS" => Code::Insert,
+        "HOME" => Code::Home,
+        "END" => Code::End,
+        "PAGEUP" | "PGUP" => Code::PageUp,
+        "PAGEDOWN" | "PGDN" => Code::PageDown,
+        "PAUSE" => Code::Pause,
+        "SCROLLLOCK" => Code::ScrollLock,
+        "BACKQUOTE" | "`" => Code::Backquote,
+        _ => return None,
+    };
+
+    Some(Shortcut::new(
+        if mods.is_empty() { None } else { Some(mods) },
+        code,
+    ))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn rebind_desktop_hotkeys(app: &tauri::AppHandle, desktop: &DesktopRuntime) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+    let _ = app.global_shortcut().unregister_all();
+    let rec_str = desktop
+        .hotkey_record
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "F8".to_string());
+    let bm_str = desktop
+        .hotkey_bookmark
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "F9".to_string());
+
+    if let Some(sc) = parse_shortcut_str(&rec_str) {
+        let _ = app.global_shortcut().register(sc);
+    }
+    if let Some(sc) = parse_shortcut_str(&bm_str) {
+        let _ = app.global_shortcut().register(sc);
+    }
 }
 
 impl DesktopRuntime {
@@ -59,6 +182,8 @@ impl DesktopRuntime {
             obs_output_dir: Arc::new(RwLock::new(initial_obs_dir)),
             autostart_enabled: Arc::new(RwLock::new(autostart)),
             global_hotkeys_enabled: Arc::new(RwLock::new(true)),
+            hotkey_record: Arc::new(RwLock::new("F8".to_string())),
+            hotkey_bookmark: Arc::new(RwLock::new("F9".to_string())),
             events: Arc::new(Mutex::new(Vec::new())),
             app_handle: Arc::new(RwLock::new(None)),
         }
@@ -89,11 +214,7 @@ impl DesktopRuntime {
             return PathBuf::from(configured);
         }
         if let Some(videos) = dirs::video_dir() {
-            let leag = videos.join("Leagutility");
-            if leag.is_dir() {
-                return leag;
-            }
-            return videos;
+            return videos.join("Leagutility");
         }
         PathBuf::from(".")
     }
@@ -357,7 +478,7 @@ async fn post_recorder_stop(State(state): State<AppState>) -> Response {
 
 async fn post_recorder_engine_launch(State(state): State<AppState>) -> impl IntoResponse {
     state.obs.try_launch_sidecar().await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    let _ = state.obs.wait_for_ws(4500).await;
     Json(state.obs.get_status().await)
 }
 
@@ -505,6 +626,18 @@ async fn get_config_desktop(State(state): State<AppState>) -> impl IntoResponse 
         .global_hotkeys_enabled
         .read()
         .unwrap_or_else(|e| e.into_inner());
+    let hotkey_record = state
+        .desktop
+        .hotkey_record
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let hotkey_bookmark = state
+        .desktop
+        .hotkey_bookmark
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
 
     Json(DesktopConfigStatus {
         api_key_configured: state.riot.is_api_key_configured(),
@@ -513,6 +646,8 @@ async fn get_config_desktop(State(state): State<AppState>) -> impl IntoResponse 
         is_tauri: true,
         autostart_enabled: autostart,
         global_hotkeys_enabled: hotkeys,
+        hotkey_record,
+        hotkey_bookmark,
     })
 }
 
@@ -569,6 +704,43 @@ async fn post_desktop_settings(
     if let Some(hotkeys) = body.global_hotkeys_enabled {
         if let Ok(mut guard) = state.desktop.global_hotkeys_enabled.write() {
             *guard = hotkeys;
+        }
+    }
+    let mut hotkey_changed = false;
+    if let Some(rec_hk) = body.hotkey_record {
+        let trimmed = rec_hk.trim().to_string();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if parse_shortcut_str(&trimmed).is_some() {
+            if let Ok(mut guard) = state.desktop.hotkey_record.write() {
+                if *guard != trimmed {
+                    *guard = trimmed;
+                    hotkey_changed = true;
+                }
+            }
+        }
+    }
+    if let Some(bm_hk) = body.hotkey_bookmark {
+        let trimmed = bm_hk.trim().to_string();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if parse_shortcut_str(&trimmed).is_some() {
+            if let Ok(mut guard) = state.desktop.hotkey_bookmark.write() {
+                if *guard != trimmed {
+                    *guard = trimmed;
+                    hotkey_changed = true;
+                }
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if hotkey_changed {
+        if let Some(app_handle) = state
+            .desktop
+            .app_handle
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+        {
+            rebind_desktop_hotkeys(&app_handle, &state.desktop);
         }
     }
     if let Some(auto) = body.autostart_enabled {
@@ -739,7 +911,9 @@ async fn get_obs_files(
                     None => raw_name.to_string(),
                 };
                 let manifest = ObsBridge::read_recording_manifest(&path);
-                let is_clip = prefix.is_some() || raw_name.starts_with("Clip_");
+                let is_clip = prefix.is_some()
+                    || raw_name.starts_with("Clip_")
+                    || raw_name.starts_with("Replay ");
                 files.push(ObsRecordingFile {
                     name: rel_name,
                     size_bytes: meta.len(),
@@ -908,30 +1082,40 @@ async fn get_obs_file(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
-    // For initial non-Range requests on very large videos, cap at first 16 MB or full small file
-    let read_len = total_len.min(16 * 1024 * 1024);
-    let path_clone = canon_file.clone();
-    let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-        let mut file = std::fs::File::open(path_clone)?;
-        let mut buf = Vec::with_capacity(read_len as usize);
-        file.take(read_len).read_to_end(&mut buf)?;
-        Ok(buf)
-    })
-    .await
-    else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
+    let stream = futures_util::stream::unfold(
+        (canon_file, 0u64, total_len),
+        |(path, offset, total)| async move {
+            if offset >= total {
+                return None;
+            }
+            const STREAM_CHUNK: u64 = 1024 * 1024;
+            let to_read = (total - offset).min(STREAM_CHUNK);
+            let path_clone = path.clone();
+            let res = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+                let mut file = std::fs::File::open(path_clone)?;
+                file.seek(SeekFrom::Start(offset))?;
+                let mut buf = Vec::with_capacity(to_read as usize);
+                file.take(to_read).read_to_end(&mut buf)?;
+                Ok(buf)
+            })
+            .await;
+
+            match res {
+                Ok(Ok(bytes)) if !bytes.is_empty() => {
+                    let next_offset = offset + bytes.len() as u64;
+                    Some((Ok::<Vec<u8>, std::io::Error>(bytes), (path, next_offset, total)))
+                }
+                _ => None,
+            }
+        },
+    );
 
     Response::builder()
-        .status(if read_len < total_len {
-            StatusCode::PARTIAL_CONTENT
-        } else {
-            StatusCode::OK
-        })
+        .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, bytes.len().to_string())
-        .body(Body::from(bytes))
+        .header(header::CONTENT_LENGTH, total_len.to_string())
+        .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -1073,6 +1257,602 @@ async fn post_latest_match(
     }
 }
 
+async fn get_recorder_diagnostics(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.obs.get_diagnostics().await)
+}
+
+async fn post_recorder_test(State(state): State<AppState>) -> Response {
+    if state.obs.is_recording().await {
+        return (
+            StatusCode::CONFLICT,
+            Json(ApiErrorBody {
+                error: "Stop the active recording before running a 5-second capture test.".to_string(),
+                code: "RECORDING_ACTIVE".to_string(),
+            }),
+        )
+            .into_response();
+    }
+    if let Err(err) = state.obs.start_recording().await {
+        return (
+            StatusCode::CONFLICT,
+            Json(ApiErrorBody {
+                error: err,
+                code: "TEST_START_FAILED".to_string(),
+            }),
+        )
+            .into_response();
+    }
+    tokio::time::sleep(Duration::from_millis(4500)).await;
+    match state.obs.stop_recording().await {
+        Ok(output_path) => {
+            let file_name = output_path
+                .as_deref()
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|n| n.to_str())
+                .map(|s| s.to_string());
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "outputPath": output_path,
+                    "fileName": file_name,
+                    "status": state.obs.get_status().await
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::CONFLICT,
+            Json(ApiErrorBody {
+                error: err,
+                code: "TEST_STOP_FAILED".to_string(),
+            }),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ObsFileDeleteBody {
+    names: Vec<String>,
+    dir: Option<String>,
+}
+
+async fn post_obs_file_delete(
+    State(state): State<AppState>,
+    Json(body): Json<ObsFileDeleteBody>,
+) -> Response {
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let Ok(canon_base) = std::fs::canonicalize(&base_dir) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "OBS output folder not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+
+    let mut deleted = Vec::new();
+    for raw_name in body.names.into_iter().take(60) {
+        let Some(rel_path) = resolve_safe_rel_path(raw_name.trim()) else {
+            continue;
+        };
+        let Ok(canon_file) = std::fs::canonicalize(base_dir.join(rel_path)) else {
+            continue;
+        };
+        if !canon_file.starts_with(&canon_base) || !is_allowed_video_ext(&canon_file) {
+            continue;
+        }
+        if std::fs::remove_file(&canon_file).is_ok() {
+            let mut manifest_os = canon_file.as_os_str().to_os_string();
+            manifest_os.push(".leagutility.json");
+            let _ = std::fs::remove_file(PathBuf::from(manifest_os));
+            deleted.push(raw_name);
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "deleted": deleted })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ObsFileRenameBody {
+    name: String,
+    new_name: String,
+    dir: Option<String>,
+}
+
+async fn post_obs_file_rename(
+    State(state): State<AppState>,
+    Json(body): Json<ObsFileRenameBody>,
+) -> Response {
+    let Some(rel_path) = resolve_safe_rel_path(body.name.trim()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Invalid recording file name.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let Ok(canon_base) = std::fs::canonicalize(&base_dir) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "OBS output folder not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let Ok(canon_src) = std::fs::canonicalize(base_dir.join(&rel_path)) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Recording file not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if !canon_src.starts_with(&canon_base) || !is_allowed_video_ext(&canon_src) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Unsupported or disallowed recording file.".to_string(),
+                code: "UNSUPPORTED_TYPE".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
+    let safe_stem: String = body
+        .new_name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if safe_stem.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Enter a valid file name.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
+    let ext = canon_src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4");
+    let Some(parent) = canon_src.parent() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let dest = parent.join(format!("{safe_stem}.{ext}"));
+    if dest.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(ApiErrorBody {
+                error: "A file with that name already exists.".to_string(),
+                code: "FILE_EXISTS".to_string(),
+            }),
+        )
+            .into_response();
+    }
+    if std::fs::rename(&canon_src, &dest).is_err() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiErrorBody {
+                error: "Could not rename the file (it may still be recording).".to_string(),
+                code: "RENAME_FAILED".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
+    let mut old_manifest = canon_src.as_os_str().to_os_string();
+    old_manifest.push(".leagutility.json");
+    let old_manifest_path = PathBuf::from(old_manifest);
+    if old_manifest_path.is_file() {
+        let mut new_manifest = dest.as_os_str().to_os_string();
+        new_manifest.push(".leagutility.json");
+        let _ = std::fs::rename(old_manifest_path, PathBuf::from(new_manifest));
+    }
+
+    let new_rel = if rel_path.starts_with("Clips") {
+        format!("Clips/{safe_stem}.{ext}")
+    } else {
+        format!("{safe_stem}.{ext}")
+    };
+    (StatusCode::OK, Json(json!({ "ok": true, "name": new_rel }))).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ObsOpenFolderBody {
+    name: Option<String>,
+    dir: Option<String>,
+}
+
+async fn post_obs_file_open_folder(
+    State(state): State<AppState>,
+    Json(body): Json<ObsOpenFolderBody>,
+) -> Response {
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let _ = std::fs::create_dir_all(&base_dir);
+    let selected_file = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(resolve_safe_rel_path)
+        .and_then(|rel| std::fs::canonicalize(base_dir.join(rel)).ok());
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(file) = selected_file {
+            let arg = format!("/select,{}", file.to_string_lossy());
+            let _ = std::process::Command::new("explorer").arg(arg).spawn();
+        } else {
+            let _ = std::process::Command::new("explorer").arg(&base_dir).spawn();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(file) = selected_file {
+            let _ = std::process::Command::new("open").args(["-R"]).arg(file).spawn();
+        } else {
+            let _ = std::process::Command::new("open").arg(&base_dir).spawn();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = selected_file
+            .as_ref()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| base_dir.clone());
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageCleanupBody {
+    cap_gb: u64,
+    pinned_names: Option<Vec<String>>,
+    dir: Option<String>,
+}
+
+async fn post_recorder_cleanup(
+    State(state): State<AppState>,
+    Json(body): Json<StorageCleanupBody>,
+) -> Response {
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let pinned = body.pinned_names.unwrap_or_default();
+    let cap_gb = body.cap_gb;
+    let res = tokio::task::spawn_blocking(move || {
+        ObsBridge::enforce_native_storage_cap(&base_dir, cap_gb, &pinned)
+    })
+    .await
+    .unwrap_or((0, 0));
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "removed": res.0, "freedBytes": res.1 })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoClipsBody {
+    source_name: String,
+    champion: Option<String>,
+    events: Vec<ParsedTimelineEvent>,
+    dir: Option<String>,
+}
+
+async fn post_recorder_auto_clips(
+    State(state): State<AppState>,
+    Json(body): Json<AutoClipsBody>,
+) -> Response {
+    let Some(rel) = resolve_safe_rel_path(&body.source_name) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Invalid source recording name.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let Ok(canon_base) = std::fs::canonicalize(&base_dir) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Recordings folder not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let Ok(canon_source) = std::fs::canonicalize(base_dir.join(rel)) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Source video file not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if !canon_source.starts_with(&canon_base) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Disallowed recording path.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
+    let champ = body
+        .champion
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Match");
+    let created =
+        ObsBridge::auto_extract_match_highlights(&canon_source, &canon_base, champ, &body.events)
+            .await;
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "created": created, "count": created.len() })),
+    )
+        .into_response()
+}
+
+async fn get_riot_detect_client(State(state): State<AppState>) -> Response {
+    match state.worker.detect_client_riot_id().await {
+        Ok(riot_id) => (StatusCode::OK, Json(json!({ "ok": true, "riotId": riot_id }))).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: err,
+                code: "CLIENT_NOT_DETECTED".to_string(),
+            }),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DiscordSendClipBody {
+    webhook_url: Option<String>,
+    content: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    source_name: String,
+    start_sec: f64,
+    end_sec: f64,
+    dir: Option<String>,
+}
+
+async fn post_discord_send_clip(
+    State(state): State<AppState>,
+    Json(body): Json<DiscordSendClipBody>,
+) -> Response {
+    let Some(webhook_url) = validate_discord_webhook_url(body.webhook_url.as_deref()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Enter a valid Discord webhook URL (https://discord.com/api/webhooks/...) in Settings.".to_string(),
+                code: "INVALID_WEBHOOK_URL".to_string(),
+            }),
+        )
+            .into_response();
+    };
+
+    let Some(rel) = resolve_safe_rel_path(&body.source_name) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Invalid source recording name.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let Ok(canon_base) = std::fs::canonicalize(&base_dir) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Recordings folder not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let Ok(canon_source) = std::fs::canonicalize(base_dir.join(rel)) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Source video file not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if !canon_source.starts_with(&canon_base) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Disallowed recording path.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
+    let temp_clip_path = match ObsBridge::export_discord_compressed_clip(
+        &canon_source,
+        body.start_sec,
+        body.end_sec,
+        body.title.as_deref(),
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiErrorBody {
+                    error: err,
+                    code: "CLIP_COMPRESS_FAILED".to_string(),
+                }),
+            )
+                .into_response();
+        }
+    };
+
+    let upload_name = temp_clip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Leagutility_Clip.mp4")
+        .to_string();
+
+    let path_for_read = temp_clip_path.clone();
+    let bytes_res = tokio::task::spawn_blocking(move || {
+        let res = std::fs::read(&path_for_read);
+        let _ = std::fs::remove_file(&path_for_read);
+        res
+    })
+    .await;
+
+    let Ok(Ok(bytes)) = bytes_res else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiErrorBody {
+                error: "Could not read compressed clip file.".to_string(),
+                code: "READ_ERROR".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let size_bytes = bytes.len();
+
+    let content: String = body.content.unwrap_or_default().chars().take(1800).collect();
+    let title: String = body.title.unwrap_or_default().chars().take(240).collect();
+    let description: String = body.description.unwrap_or_default().chars().take(1000).collect();
+
+    let mut payload = json!({ "username": "Leagutility" });
+    if !content.is_empty() {
+        payload["content"] = json!(content);
+    }
+    if !title.is_empty() || !description.is_empty() {
+        payload["embeds"] = json!([{
+            "title": if title.is_empty() { "Leagutility Clip" } else { title.as_str() },
+            "description": if description.is_empty() { serde_json::Value::Null } else { json!(description) },
+            "color": 0x6366f1,
+            "timestamp": Utc::now().to_rfc3339(),
+        }]);
+    }
+
+    let Ok(part) = reqwest::multipart::Part::bytes(bytes)
+        .file_name(upload_name)
+        .mime_str("video/mp4")
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let form = reqwest::multipart::Form::new()
+        .text("payload_json", payload.to_string())
+        .part("file", part);
+
+    match state
+        .http
+        .post(webhook_url)
+        .timeout(Duration::from_secs(45))
+        .multipart(form)
+        .send()
+        .await
+    {
+        Ok(res) if res.status().is_success() => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "sizeBytes": size_bytes })),
+        )
+            .into_response(),
+        Ok(res) => {
+            let status_code = res.status().as_u16();
+            let http_status = if (400..500).contains(&status_code) {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            (
+                http_status,
+                Json(ApiErrorBody {
+                    error: format!("Discord webhook rejected clip upload (HTTP {status_code})."),
+                    code: "DISCORD_REJECTED".to_string(),
+                }),
+            )
+                .into_response()
+        }
+        Err(_) => (
+            StatusCode::BAD_GATEWAY,
+            Json(ApiErrorBody {
+                error: "Could not upload clip to Discord webhook. Check your connection.".to_string(),
+                code: "DISCORD_NETWORK_ERROR".to_string(),
+            }),
+        )
+            .into_response(),
+    }
+}
+
 async fn get_updater_status(State(state): State<AppState>) -> impl IntoResponse {
     Json(state.updater.snapshot())
 }
@@ -1107,13 +1887,21 @@ pub fn build_router(state: AppState) -> Router {
         .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
         .allow_headers([
             header::CONTENT_TYPE,
+            header::RANGE,
             header::HeaderName::from_static("x-leagutility-token"),
+        ])
+        .expose_headers([
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::CONTENT_LENGTH,
         ]);
 
     Router::new()
         .route("/api/worker/status", get(get_worker_status))
         .route("/api/worker/toggle", post(post_worker_toggle))
         .route("/api/recorder/status", get(get_recorder_status))
+        .route("/api/recorder/diagnostics", get(get_recorder_diagnostics))
+        .route("/api/recorder/test", post(post_recorder_test))
         .route("/api/recorder/auto-record", post(post_recorder_auto_record))
         .route("/api/recorder/start", post(post_recorder_start))
         .route("/api/recorder/stop", post(post_recorder_stop))
@@ -1123,8 +1911,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/recorder/replay-buffer/save", post(post_recorder_replay_save))
         .route("/api/recorder/settings", post(post_recorder_settings))
         .route("/api/recorder/clip-export", post(post_recorder_clip_export))
+        .route("/api/recorder/auto-clips", post(post_recorder_auto_clips))
+        .route("/api/recorder/cleanup", post(post_recorder_cleanup))
         .route("/api/recorder/obs-files", get(get_obs_files))
         .route("/api/recorder/obs-file", get(get_obs_file))
+        .route("/api/recorder/obs-file/delete", post(post_obs_file_delete))
+        .route("/api/recorder/obs-file/rename", post(post_obs_file_rename))
+        .route("/api/recorder/obs-file/open-folder", post(post_obs_file_open_folder))
         .route("/api/config/desktop", get(get_config_desktop))
         .route("/api/config/riot-key", post(post_config_riot_key))
         .route("/api/desktop/settings", post(post_desktop_settings))
@@ -1134,6 +1927,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/updater/check", post(post_updater_check))
         .route("/api/updater/install", post(post_updater_install))
         .route("/api/discord/send", post(post_discord_send))
+        .route("/api/discord/send-clip", post(post_discord_send_clip))
+        .route("/api/riot/detect-client", get(get_riot_detect_client))
         .route("/api/riot/recent-matches", post(post_recent_matches))
         .route("/api/riot/latest-match", post(post_latest_match))
         .layer(middleware::from_fn_with_state(

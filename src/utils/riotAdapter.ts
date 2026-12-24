@@ -105,6 +105,7 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
     result: parsed.result,
     timeAgo: 'Just fetched',
     recordedDate: dateLabel,
+    gameEndTimestamp: parsed.gameEndTimestamp,
     patch: parsed.patch,
     duration: parsed.gameDurationLabel,
     durationSeconds: parsed.gameDurationSec,

@@ -10,11 +10,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   webhookUrl: '',
   theme: 'midnight',
   autoRecord: true,
+  autoClipKills: false,
   storageCapGb: 25,
   obsOutputDir: '',
   autoSyncOnLaunch: true,
   launchMinimized: false,
   globalHotkeysEnabled: true,
+  hotkeyRecord: 'F8',
+  hotkeyBookmark: 'F9',
+  soundCuesEnabled: true,
   showSidebarSnow: true,
 };
 

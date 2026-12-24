@@ -9,10 +9,12 @@ import {
   FilePlus2,
   Film,
   ListVideo,
+  Loader2,
   Pause,
   Play,
   Scissors,
   Send,
+  Sparkles,
   Trash2,
   Video,
   X,
@@ -49,6 +51,10 @@ interface MatchReplayProps {
   onDeleteNote: (noteId: number) => void;
   onAddVodBookmark: (vodId: string, seconds: number) => void;
   onSaveBuildFromMatch?: (match: MatchRecord) => void;
+  autoClipping?: boolean;
+  onAutoClipMatch?: (match: MatchRecord, vod: LocalVodMeta) => Promise<void>;
+  hotkeyRecord?: string;
+  hotkeyBookmark?: string;
 }
 
 const GRAPH_METRICS: {
@@ -101,12 +107,17 @@ export function MatchReplay({
   onDeleteNote,
   onAddVodBookmark,
   onSaveBuildFromMatch,
+  autoClipping,
+  onAutoClipMatch,
+  hotkeyRecord = 'F8',
+  hotkeyBookmark = 'F9',
 }: MatchReplayProps) {
   const { items: itemCatalog } = useItemCatalog();
   const [scrubberPct, setScrubberPct] = useState(0);
   const [activeEventLabel, setActiveEventLabel] = useState('Ready');
   const [isPlaying, setIsPlaying] = useState(false);
   const [videoDurationSec, setVideoDurationSec] = useState<number>(0);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [graphMetric, setGraphMetric] = useState<GraphMetricKey>('gold');
   const [metricMenuOpen, setMetricMenuOpen] = useState(false);
   const [hoverGraphPct, setHoverGraphPct] = useState<number | null>(null);
@@ -126,6 +137,7 @@ export function MatchReplay({
   useEffect(() => {
     setScrubberPct(0);
     setVideoDurationSec(activeVod?.durationSec ?? 0);
+    setVideoError(null);
     setIsPlaying(false);
     setGraphMetric('gold');
     setMetricMenuOpen(false);
@@ -195,7 +207,7 @@ export function MatchReplay({
               No replay or recording selected
             </h1>
             <p className="text-[13px] text-on-surface-variant">
-              Record a gameplay video with F8 or import a match from the Riot API inside Game Library to inspect replays and telemetry.
+              Record a gameplay video with {hotkeyRecord} or import a match from the Riot API inside Game Library to inspect replays and telemetry.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               <button
@@ -204,7 +216,7 @@ export function MatchReplay({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container text-[13px] font-semibold cursor-pointer"
               >
                 <Video className="w-4 h-4" aria-hidden="true" />
-                <span>{isRecording ? 'Stop Recording (F8)' : 'Record Screen (F8)'}</span>
+                <span>{isRecording ? `Stop Recording (${hotkeyRecord})` : `Record Screen (${hotkeyRecord})`}</span>
               </button>
               <button
                 type="button"
@@ -235,7 +247,7 @@ export function MatchReplay({
       pct: Math.min(98, Math.max(2, Math.round((sec / Math.max(1, effectiveDurationSec)) * 100))),
       category: 'bookmark' as const,
       shortLabel: `${formatSeconds(sec)} Mark`,
-      label: `F9 highlight mark at ${formatSeconds(sec)}`,
+      label: `${hotkeyBookmark} highlight mark at ${formatSeconds(sec)}`,
     })),
   ].sort((a, b) => a.seconds - b.seconds);
 
@@ -470,6 +482,22 @@ export function MatchReplay({
             <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Clip Editor</span>
           </button>
+          {match && activeVod?.nativeFileName && onAutoClipMatch && (
+            <button
+              type="button"
+              disabled={Boolean(autoClipping)}
+              onClick={() => void onAutoClipMatch(match, activeVod)}
+              title="Extract MP4 highlight clips around kills and major objectives into Clips/"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary disabled:opacity-50 transition-colors text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+            >
+              {autoClipping ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+              )}
+              <span>{autoClipping ? 'Auto-Clipping…' : 'Auto-Clip Kills'}</span>
+            </button>
+          )}
           {activeVod && (
             <button
               type="button"
@@ -507,15 +535,24 @@ export function MatchReplay({
             {/* Video Player + Dual Event Track + Scrubber */}
             <article className="rounded-lg bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
               <div className="relative bg-black aspect-video max-h-[460px] w-full overflow-hidden flex items-center justify-center">
-                {videoUrl ? (
+                {videoUrl && !videoError ? (
                   <>
                     <video
                       ref={videoRef}
                       src={videoUrl}
                       playsInline
                       onLoadedMetadata={(e) => {
+                        setVideoError(null);
                         const d = e.currentTarget.duration;
                         if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
+                      }}
+                      onError={() => {
+                        setIsPlaying(false);
+                        setVideoError(
+                          activeVod?.nativeFileName?.toLowerCase().endsWith('.mkv')
+                            ? 'MKV files cannot play directly inside WebView2. Switch OBS format to MP4 (H.264) or Export to view externally.'
+                            : 'This video could not be decoded in-app (file may be incomplete or use an unsupported codec like HEVC).'
+                        );
                       }}
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
@@ -540,6 +577,24 @@ export function MatchReplay({
                       </button>
                     )}
                   </>
+                ) : videoError ? (
+                  <div className="p-8 flex flex-col items-center justify-center text-center gap-2 max-w-md">
+                    <Film className="w-8 h-8 text-error" aria-hidden="true" />
+                    <p className="font-headline text-[14px] font-semibold text-on-surface">
+                      Playback unavailable in preview
+                    </p>
+                    <p className="text-[12px] text-on-surface-variant">{videoError}</p>
+                    {activeVod && (
+                      <button
+                        type="button"
+                        onClick={() => onDownloadVod(activeVod)}
+                        className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[12px] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Open / Export File</span>
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <div className="p-8 flex flex-col items-center justify-center text-center gap-3">
                     <span className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface-variant">
@@ -550,7 +605,7 @@ export function MatchReplay({
                         No local recording attached
                       </p>
                       <p className="text-[12px] text-on-surface-variant">
-                        Riot API returns match telemetry and CS timelines only. Record your screen with F8 or attach an existing local capture below.
+                        Riot API returns match telemetry and CS timelines only. Record your screen with {hotkeyRecord} or attach an existing local capture below.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -564,7 +619,7 @@ export function MatchReplay({
                         }`}
                       >
                         <Video className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{isRecording ? 'Stop Recording (F8)' : 'Record Screen (F8)'}</span>
+                        <span>{isRecording ? `Stop Recording (${hotkeyRecord})` : `Record Screen (${hotkeyRecord})`}</span>
                       </button>
                       {vods.length > 0 && match && (
                         <select
@@ -747,10 +802,10 @@ export function MatchReplay({
                         type="button"
                         onClick={() => onAddVodBookmark(activeVod.id, currentSeconds)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary font-mono text-[11px] transition-colors cursor-pointer"
-                        title="Bookmark current timestamp (F9)"
+                        title={`Bookmark current timestamp (${hotkeyBookmark})`}
                       >
                         <Bookmark className="w-3 h-3" aria-hidden="true" />
-                        <span>Mark (F9)</span>
+                        <span>Mark ({hotkeyBookmark})</span>
                       </button>
                     )}
 
@@ -782,7 +837,7 @@ export function MatchReplay({
                             { id: 'kills', label: 'Kills' },
                             { id: 'deaths', label: 'Deaths' },
                             { id: 'objectives', label: 'Objectives' },
-                            { id: 'marks', label: 'F9 Marks' },
+                            { id: 'marks', label: `${hotkeyBookmark} Marks` },
                           ] as const
                         ).map((tab) => (
                           <button

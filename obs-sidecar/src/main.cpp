@@ -119,9 +119,11 @@ static bool InitLibObsPipeline() {
   obs_load_all_modules();
   obs_post_load_modules();
 
-  // Channel 0: Display capture fallback (lobby / windowed)
+  // Channel 0: Display capture fallback (lobby / windowed via WGC to prevent dual-GPU black screen)
   obs_data_t* dispSettings = obs_data_create();
+  obs_data_set_int(dispSettings, "method", 2);
   obs_data_set_bool(dispSettings, "capture_cursor", true);
+  obs_data_set_bool(dispSettings, "force_sdr", true);
   g_displaySource = obs_source_create("monitor_capture", "Desktop Fallback", dispSettings, nullptr);
   obs_data_release(dispSettings);
   obs_set_output_source(0, g_displaySource);
@@ -130,6 +132,9 @@ static bool InitLibObsPipeline() {
   obs_data_t* gameSettings = obs_data_create();
   obs_data_set_string(gameSettings, "capture_mode", "window");
   obs_data_set_string(gameSettings, "window", "League of Legends (TM) Client:RiotWindowClass:League of Legends.exe");
+  obs_data_set_int(gameSettings, "priority", 2);
+  obs_data_set_int(gameSettings, "hook_rate", 2);
+  obs_data_set_bool(gameSettings, "anti_cheat_hook", true);
   obs_data_set_bool(gameSettings, "capture_cursor", true);
   obs_data_set_bool(gameSettings, "allow_transparency", false);
   g_gameSource = obs_source_create("game_capture", "League Game Capture", gameSettings, nullptr);
