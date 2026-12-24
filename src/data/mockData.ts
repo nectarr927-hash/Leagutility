@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hotkeyRecord: 'F8',
   hotkeyBookmark: 'F9',
   soundCuesEnabled: true,
+  recordingOverlayEnabled: true,
   showSidebarSnow: true,
 };
 

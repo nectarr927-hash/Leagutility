@@ -160,6 +160,18 @@ export interface DesktopConfigStatus {
   globalHotkeysEnabled: boolean;
   hotkeyRecord?: string;
   hotkeyBookmark?: string;
+  overlayEnabled?: boolean;
+}
+
+export interface OverlayStatePayload {
+  visible: boolean;
+  seq: number;
+  kind: string;
+  title: string;
+  subtitle: string;
+  hotkeyRecord: string;
+  hotkeyBookmark: string;
+  durationMs: number;
 }
 
 export interface ObsCaptureDiagnostics {

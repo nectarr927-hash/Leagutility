@@ -5,6 +5,7 @@ import { BuildsView } from './components/BuildsView';
 import { ClipEditor } from './components/ClipEditor';
 import { GameLibrary } from './components/GameLibrary';
 import { MatchReplay } from './components/MatchReplay';
+import { RecordingOverlayBanner } from './components/RecordingOverlay';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { Toast } from './components/Toast';
@@ -15,6 +16,7 @@ import type {
   DesktopEventItem,
   ObsCaptureDiagnostics,
   ObsRecordingFile,
+  OverlayStatePayload,
   ParsedRiotMatch,
   RiotSummonerProfile,
   UpdaterStatus,
@@ -253,6 +255,7 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [liveCaptureBytes, setLiveCaptureBytes] = useState(0);
+  const [browserOverlay, setBrowserOverlay] = useState<OverlayStatePayload | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -778,13 +781,14 @@ export default function App() {
     refreshObsStatus,
   ]);
 
-  // Sync saved custom hotkeys to Tauri global shortcut daemon once on startup
+  // Sync saved custom hotkeys & overlay preference to Tauri desktop runtime once on startup
   useEffect(() => {
     if (!desktopConfig?.isTauri || syncedDesktopHotkeysRef.current) return;
     syncedDesktopHotkeysRef.current = true;
     if (
       settings.hotkeyRecord !== (desktopConfig.hotkeyRecord ?? 'F8') ||
-      settings.hotkeyBookmark !== (desktopConfig.hotkeyBookmark ?? 'F9')
+      settings.hotkeyBookmark !== (desktopConfig.hotkeyBookmark ?? 'F9') ||
+      settings.recordingOverlayEnabled !== (desktopConfig.overlayEnabled ?? true)
     ) {
       void apiFetch('/api/desktop/settings', {
         method: 'POST',
@@ -792,10 +796,16 @@ export default function App() {
         body: JSON.stringify({
           hotkeyRecord: settings.hotkeyRecord,
           hotkeyBookmark: settings.hotkeyBookmark,
+          overlayEnabled: settings.recordingOverlayEnabled,
         }),
       }).catch(() => {});
     }
-  }, [desktopConfig, settings.hotkeyRecord, settings.hotkeyBookmark]);
+  }, [
+    desktopConfig,
+    settings.hotkeyRecord,
+    settings.hotkeyBookmark,
+    settings.recordingOverlayEnabled,
+  ]);
 
   // Auto-match unlinked recordings to Riot matches by timestamp proximity
   useEffect(() => {
@@ -1206,6 +1216,7 @@ export default function App() {
       globalHotkeysEnabled?: boolean;
       hotkeyRecord?: string;
       hotkeyBookmark?: string;
+      overlayEnabled?: boolean;
     }) => {
       try {
         const res = await apiFetch('/api/desktop/settings', {
@@ -1222,6 +1233,50 @@ export default function App() {
     },
     []
   );
+
+  const showBrowserOverlayBanner = useCallback(
+    (title: string, subtitle: string, durationMs = 4500) => {
+      setBrowserOverlay({
+        visible: true,
+        seq: Date.now(),
+        kind: 'recording',
+        title,
+        subtitle,
+        hotkeyRecord: settings.hotkeyRecord,
+        hotkeyBookmark: settings.hotkeyBookmark,
+        durationMs,
+      });
+    },
+    [settings.hotkeyRecord, settings.hotkeyBookmark]
+  );
+
+  const handleTestOverlay = useCallback(async () => {
+    if (desktopConfig?.isTauri) {
+      try {
+        const res = await apiFetch('/api/desktop/overlay', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'recording',
+            title: 'Recording Match',
+            subtitle: 'Overlay active — click-through & non-focusing',
+            durationMs: 4500,
+            force: true,
+          }),
+        });
+        if (res.ok) {
+          showToast('Displayed 4.5s recording overlay at top-center of screen');
+          return;
+        }
+      } catch {
+        // Fall through to browser banner fallback
+      }
+    }
+    showBrowserOverlayBanner(
+      'Recording Match',
+      'Preview overlay — pops over League on record start'
+    );
+  }, [desktopConfig?.isTauri, showBrowserOverlayBanner, showToast]);
 
   const handleScanObsFolder = useCallback(async (dir: string) => {
     setObsFilesLoading(true);
@@ -1949,6 +2004,12 @@ export default function App() {
       setRecordingSeconds(0);
       setLiveCaptureBytes(0);
       setIsRecording(true);
+      if (settings.recordingOverlayEnabled) {
+        showBrowserOverlayBanner(
+          'Recording Started',
+          'Capturing browser screen preview'
+        );
+      }
       showToast(
         `Browser preview recording started (${settings.hotkeyRecord} stop · ${settings.hotkeyBookmark} bookmark)`
       );
@@ -1965,11 +2026,13 @@ export default function App() {
     settings.storageCapGb,
     settings.obsOutputDir,
     settings.soundCuesEnabled,
+    settings.recordingOverlayEnabled,
     settings.hotkeyRecord,
     settings.hotkeyBookmark,
     selectedMatchId,
     handleScanObsFolder,
     runStorageCleanup,
+    showBrowserOverlayBanner,
     showToast,
   ]);
 
@@ -3067,11 +3130,13 @@ export default function App() {
             detectingClient={detectingClient}
             onDetectRiotClient={handleDetectRiotClient}
             onOpenObsFolder={() => handleOpenObsFolder()}
+            onTestOverlay={handleTestOverlay}
           />
         )}
         </div>
       </div>
 
+      <RecordingOverlayBanner payload={browserOverlay} />
       <Toast message={toastMessage} onDismiss={() => setToastMessage(null)} />
     </div>
   );

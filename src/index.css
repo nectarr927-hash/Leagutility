@@ -300,6 +300,13 @@ body {
   font-family: var(--font-body);
 }
 
+html[data-overlay="1"],
+html[data-overlay="1"] body {
+  background: transparent !important;
+  background-color: transparent !important;
+  overflow: hidden !important;
+}
+
 .snow-card-frost {
   background-image: var(--snow-frost-bg);
   box-shadow: var(--snow-frost-shadow);

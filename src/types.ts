@@ -210,6 +210,7 @@ export interface AppSettings {
   hotkeyRecord: string;
   hotkeyBookmark: string;
   soundCuesEnabled: boolean;
+  recordingOverlayEnabled: boolean;
   showSidebarSnow: boolean;
 }
 

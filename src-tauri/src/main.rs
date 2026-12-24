@@ -118,7 +118,7 @@ fn main() {
         }
         obs_bridge.try_launch_sidecar().await;
 
-        let worker = RiotMatchWorker::new(riot_client.clone(), obs_bridge.clone());
+        let worker = RiotMatchWorker::new(riot_client.clone(), obs_bridge.clone(), desktop.clone());
         let state = AppState {
             worker: worker.clone(),
             riot: riot_client,
@@ -251,6 +251,27 @@ fn main() {
             }
             let _window = builder.build()?;
 
+            // Pre-warm hidden transparent click-through overlay window for recording status popups over League
+            let overlay_url = WebviewUrl::App("index.html?overlay=1".into());
+            let overlay_builder = WebviewWindowBuilder::new(app, "overlay", overlay_url)
+                .title("Leagutility Overlay")
+                .inner_size(360.0, 88.0)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .shadow(false)
+                .focused(false)
+                .focusable(false)
+                .visible(false)
+                .initialization_script(&init_script);
+            #[cfg(target_os = "windows")]
+            let overlay_builder = overlay_builder.no_redirection_bitmap();
+            if let Ok(overlay_win) = overlay_builder.build() {
+                let _ = overlay_win.set_ignore_cursor_events(true);
+            }
+
             let show_item = MenuItem::with_id(app, "show", "Open Leagutility", true, None::<&str>)?;
             let toggle_rec = MenuItem::with_id(
                 app,
@@ -291,6 +312,7 @@ fn main() {
             )?;
 
             let obs_for_menu = obs_bridge.clone();
+            let desktop_for_menu = desktop.clone();
             let obs_for_quit = obs_bridge.clone();
             let rt_handle = rt_for_setup.clone();
 
@@ -306,11 +328,20 @@ fn main() {
                     }
                     "toggle_rec" => {
                         let obs = obs_for_menu.clone();
+                        let desktop = desktop_for_menu.clone();
                         rt_handle.spawn(async move {
                             if obs.is_recording().await {
                                 let _ = obs.stop_recording().await;
-                            } else {
-                                let _ = obs.start_recording().await;
+                            } else if obs.start_recording().await.is_ok() {
+                                desktop
+                                    .show_recording_overlay(
+                                        "recording",
+                                        "Recording Started",
+                                        "Capturing League gameplay locally",
+                                        4500,
+                                        false,
+                                    )
+                                    .await;
                             }
                         });
                     }

@@ -10,6 +10,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Monitor,
   Play,
   RefreshCw,
   Scissors,
@@ -74,6 +75,7 @@ interface SettingsViewProps {
     globalHotkeysEnabled?: boolean;
     hotkeyRecord?: string;
     hotkeyBookmark?: string;
+    overlayEnabled?: boolean;
   }) => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>, toastMessage?: string) => void;
   onTestWebhook: () => Promise<void>;
@@ -93,6 +95,7 @@ interface SettingsViewProps {
   detectingClient?: boolean;
   onDetectRiotClient?: () => Promise<string | null>;
   onOpenObsFolder?: () => void;
+  onTestOverlay?: () => Promise<void> | void;
 }
 
 const RESOLUTIONS: ResolutionOption[] = ['720p', '1080p', '1440p', '4K'];
@@ -164,6 +167,7 @@ export function SettingsView({
   detectingClient,
   onDetectRiotClient,
   onOpenObsFolder,
+  onTestOverlay,
 }: SettingsViewProps) {
   const ddVersion = useDDragonVersion();
   const [activeTab, setActiveTab] = useState<
@@ -1324,6 +1328,51 @@ export function SettingsView({
             >
               {settings.soundCuesEnabled ? 'ON' : 'OFF'}
             </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 py-2 border-t border-outline-variant">
+            <div className="min-w-0 flex items-center gap-2.5">
+              <Monitor className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-on-surface">
+                  Recording indicator overlay over League
+                </p>
+                <p className="text-[12px] text-on-surface-variant">
+                  Pops up a compact click-through banner at the top of your screen for a few seconds when recording starts (works best with League in Borderless mode).
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {onTestOverlay && (
+                <button
+                  type="button"
+                  onClick={() => void onTestOverlay()}
+                  className="px-2.5 py-1.5 rounded-md bg-surface-container-low border border-outline-variant text-[12px] font-semibold text-on-surface hover:border-primary cursor-pointer"
+                >
+                  Test Overlay
+                </button>
+              )}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.recordingOverlayEnabled}
+                onClick={() => {
+                  const next = !settings.recordingOverlayEnabled;
+                  onUpdateSettings(
+                    { recordingOverlayEnabled: next },
+                    `In-game recording overlay ${next ? 'enabled' : 'disabled'}`
+                  );
+                  void onUpdateDesktopSettings({ overlayEnabled: next });
+                }}
+                className={`inline-flex items-center px-3 py-1.5 rounded-md border font-mono text-[12px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                  settings.recordingOverlayEnabled
+                    ? 'bg-primary-tint border-primary text-on-primary-tint'
+                    : 'bg-surface-container-high border-outline-variant text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {settings.recordingOverlayEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
           </div>
         </section>
 

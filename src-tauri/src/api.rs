@@ -1,5 +1,6 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -21,8 +22,8 @@ use url::Url;
 
 use crate::models::{
     ApiErrorBody, ClipExportBody, DesktopConfigStatus, DesktopEventItem, DesktopSettingsBody,
-    DiscordSendBody, ObsRecordingFile, ParsedTimelineEvent, RecorderEngineSettingsBody,
-    RiotKeyBody, RiotLookupRequest, ToggleBody,
+    DiscordSendBody, ObsRecordingFile, OverlayStatePayload, OverlayTriggerBody,
+    ParsedTimelineEvent, RecorderEngineSettingsBody, RiotKeyBody, RiotLookupRequest, ToggleBody,
 };
 use crate::obs_bridge::ObsBridge;
 use crate::riot_client::RiotApiClient;
@@ -46,6 +47,10 @@ const ALLOWED_ORIGINS: &[&str] = &[
     "http://127.0.0.1:3000",
 ];
 
+fn default_overlay_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedDesktopSettings {
@@ -53,6 +58,8 @@ pub struct PersistedDesktopSettings {
     pub global_hotkeys_enabled: bool,
     pub hotkey_record: String,
     pub hotkey_bookmark: String,
+    #[serde(default = "default_overlay_enabled")]
+    pub overlay_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -62,6 +69,9 @@ pub struct DesktopRuntime {
     pub global_hotkeys_enabled: Arc<RwLock<bool>>,
     pub hotkey_record: Arc<RwLock<String>>,
     pub hotkey_bookmark: Arc<RwLock<String>>,
+    pub overlay_enabled: Arc<RwLock<bool>>,
+    pub overlay_seq: Arc<AtomicU64>,
+    pub overlay_state: Arc<RwLock<OverlayStatePayload>>,
     pub settings_file_path: Option<PathBuf>,
     pub events: Arc<Mutex<Vec<DesktopEventItem>>>,
     pub app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
@@ -216,13 +226,29 @@ impl DesktopRuntime {
             .map(|p| p.hotkey_bookmark.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "F9".to_string());
+        let overlay_enabled = persisted
+            .as_ref()
+            .map(|p| p.overlay_enabled)
+            .unwrap_or(true);
 
         Self {
             obs_output_dir: Arc::new(RwLock::new(obs_dir)),
             autostart_enabled: Arc::new(RwLock::new(autostart)),
             global_hotkeys_enabled: Arc::new(RwLock::new(global_hotkeys)),
-            hotkey_record: Arc::new(RwLock::new(hotkey_rec)),
-            hotkey_bookmark: Arc::new(RwLock::new(hotkey_bm)),
+            hotkey_record: Arc::new(RwLock::new(hotkey_rec.clone())),
+            hotkey_bookmark: Arc::new(RwLock::new(hotkey_bm.clone())),
+            overlay_enabled: Arc::new(RwLock::new(overlay_enabled)),
+            overlay_seq: Arc::new(AtomicU64::new(0)),
+            overlay_state: Arc::new(RwLock::new(OverlayStatePayload {
+                visible: false,
+                seq: 0,
+                kind: "recording".to_string(),
+                title: "Recording Started".to_string(),
+                subtitle: "Capturing League gameplay locally".to_string(),
+                hotkey_record: hotkey_rec,
+                hotkey_bookmark: hotkey_bm,
+                duration_ms: 4500,
+            })),
             settings_file_path,
             events: Arc::new(Mutex::new(Vec::new())),
             app_handle: Arc::new(RwLock::new(None)),
@@ -257,10 +283,120 @@ impl DesktopRuntime {
                 .read()
                 .map(|g| g.clone())
                 .unwrap_or_else(|_| "F9".to_string()),
+            overlay_enabled: self
+                .overlay_enabled
+                .read()
+                .map(|g| *g)
+                .unwrap_or(true),
         };
         if let Ok(json_str) = serde_json::to_string_pretty(&payload) {
             let _ = std::fs::write(path, json_str);
         }
+    }
+
+    pub async fn show_recording_overlay(
+        &self,
+        kind: &str,
+        title: &str,
+        subtitle: &str,
+        duration_ms: u64,
+        force: bool,
+    ) {
+        let enabled = self
+            .overlay_enabled
+            .read()
+            .map(|g| *g)
+            .unwrap_or(true);
+        if !force && !enabled {
+            return;
+        }
+
+        let clamped_ms = duration_ms.clamp(1500, 12000);
+        let seq = self.overlay_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let hotkey_record = self
+            .hotkey_record
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "F8".to_string());
+        let hotkey_bookmark = self
+            .hotkey_bookmark
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "F9".to_string());
+
+        let payload = OverlayStatePayload {
+            visible: true,
+            seq,
+            kind: kind.to_string(),
+            title: title.to_string(),
+            subtitle: subtitle.to_string(),
+            hotkey_record,
+            hotkey_bookmark,
+            duration_ms: clamped_ms,
+        };
+
+        if let Ok(mut guard) = self.overlay_state.write() {
+            *guard = payload.clone();
+        }
+
+        let app_opt = self
+            .app_handle
+            .read()
+            .ok()
+            .and_then(|g| g.clone());
+
+        let Some(app) = app_opt else {
+            return;
+        };
+
+        if let Some(win) = app.get_webview_window("overlay") {
+            if let Ok(Some(monitor)) = app.primary_monitor() {
+                let scale = monitor.scale_factor().max(1.0);
+                let mon_pos = monitor.position();
+                let mon_size = monitor.size();
+                let overlay_phys_w = (360.0 * scale).round() as i32;
+                let x = mon_pos.x + ((mon_size.width as i32 - overlay_phys_w) / 2).max(16);
+                let y = mon_pos.y + (20.0 * scale).round() as i32;
+                let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+            }
+            let _ = win.set_ignore_cursor_events(true);
+            let _ = win.set_always_on_top(true);
+            if let Ok(json_str) = serde_json::to_string(&payload) {
+                let js = format!(
+                    "window.__LEAGUTILITY_SET_OVERLAY__ && window.__LEAGUTILITY_SET_OVERLAY__({json_str});"
+                );
+                let _ = win.eval(&js);
+            }
+            let _ = win.show();
+        }
+
+        let seq_ref = self.overlay_seq.clone();
+        let state_ref = self.overlay_state.clone();
+        let app_ref = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(clamped_ms)).await;
+            if seq_ref.load(Ordering::SeqCst) != seq {
+                return;
+            }
+            if let Ok(mut guard) = state_ref.write() {
+                if guard.seq == seq {
+                    guard.visible = false;
+                }
+            }
+            if let Some(win) = app_ref.get_webview_window("overlay") {
+                let hide_js = format!(
+                    "window.__LEAGUTILITY_HIDE_OVERLAY__ && window.__LEAGUTILITY_HIDE_OVERLAY__({seq});"
+                );
+                let _ = win.eval(&hide_js);
+            }
+            tokio::time::sleep(Duration::from_millis(280)).await;
+            if seq_ref.load(Ordering::SeqCst) != seq {
+                return;
+            }
+            if let Some(win) = app_ref.get_webview_window("overlay") {
+                let _ = win.hide();
+            }
+        });
     }
 
     pub async fn push_event(&self, kind: &str) {
@@ -518,11 +654,23 @@ async fn post_recorder_auto_record(
 
 async fn post_recorder_start(State(state): State<AppState>) -> Response {
     match state.obs.start_recording().await {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(json!({ "ok": true, "status": state.obs.get_status().await })),
-        )
-            .into_response(),
+        Ok(()) => {
+            state
+                .desktop
+                .show_recording_overlay(
+                    "recording",
+                    "Recording Started",
+                    "Capturing League gameplay locally",
+                    4500,
+                    false,
+                )
+                .await;
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "status": state.obs.get_status().await })),
+            )
+                .into_response()
+        }
         Err(err) => (
             StatusCode::CONFLICT,
             Json(json!({ "ok": false, "error": err })),
@@ -802,6 +950,11 @@ async fn get_config_desktop(State(state): State<AppState>) -> impl IntoResponse 
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    let overlay_enabled = *state
+        .desktop
+        .overlay_enabled
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
 
     Json(DesktopConfigStatus {
         api_key_configured: state.riot.is_api_key_configured(),
@@ -812,6 +965,7 @@ async fn get_config_desktop(State(state): State<AppState>) -> impl IntoResponse 
         global_hotkeys_enabled: hotkeys,
         hotkey_record,
         hotkey_bookmark,
+        overlay_enabled,
     })
 }
 
@@ -868,6 +1022,11 @@ async fn post_desktop_settings(
     if let Some(hotkeys) = body.global_hotkeys_enabled {
         if let Ok(mut guard) = state.desktop.global_hotkeys_enabled.write() {
             *guard = hotkeys;
+        }
+    }
+    if let Some(overlay) = body.overlay_enabled {
+        if let Ok(mut guard) = state.desktop.overlay_enabled.write() {
+            *guard = overlay;
         }
     }
     let mut hotkey_changed = false;
@@ -1011,6 +1170,77 @@ async fn get_desktop_events(State(state): State<AppState>) -> impl IntoResponse 
     let mut guard = state.desktop.events.lock().await;
     let drained: Vec<DesktopEventItem> = guard.drain(..).collect();
     Json(json!({ "events": drained }))
+}
+
+async fn get_desktop_overlay(State(state): State<AppState>) -> impl IntoResponse {
+    let payload = state
+        .desktop
+        .overlay_state
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| OverlayStatePayload {
+            visible: false,
+            seq: 0,
+            kind: "recording".to_string(),
+            title: "Recording Started".to_string(),
+            subtitle: "Capturing League gameplay locally".to_string(),
+            hotkey_record: "F8".to_string(),
+            hotkey_bookmark: "F9".to_string(),
+            duration_ms: 4500,
+        });
+    Json(payload)
+}
+
+async fn post_desktop_overlay(
+    State(state): State<AppState>,
+    body: Option<Json<OverlayTriggerBody>>,
+) -> impl IntoResponse {
+    let trigger = body.map(|Json(b)| b);
+    let kind = trigger
+        .as_ref()
+        .and_then(|b| b.kind.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("recording")
+        .to_string();
+    let title = trigger
+        .as_ref()
+        .and_then(|b| b.title.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Recording Match")
+        .to_string();
+    let subtitle = trigger
+        .as_ref()
+        .and_then(|b| b.subtitle.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Auto-capturing League gameplay")
+        .to_string();
+    let duration_ms = trigger.as_ref().and_then(|b| b.duration_ms).unwrap_or(4500);
+    let force = trigger.as_ref().and_then(|b| b.force).unwrap_or(true);
+
+    state
+        .desktop
+        .show_recording_overlay(&kind, &title, &subtitle, duration_ms, force)
+        .await;
+
+    let payload = state
+        .desktop
+        .overlay_state
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| OverlayStatePayload {
+            visible: true,
+            seq: 1,
+            kind,
+            title,
+            subtitle,
+            hotkey_record: "F8".to_string(),
+            hotkey_bookmark: "F9".to_string(),
+            duration_ms,
+        });
+    Json(json!({ "ok": true, "overlay": payload }))
 }
 
 async fn get_obs_files(
@@ -2229,6 +2459,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/config/riot-key", post(post_config_riot_key))
         .route("/api/desktop/settings", post(post_desktop_settings))
         .route("/api/desktop/events", get(get_desktop_events))
+        .route("/api/desktop/overlay", get(get_desktop_overlay).post(post_desktop_overlay))
         .route("/api/desktop/window", post(post_desktop_window))
         .route("/api/updater/status", get(get_updater_status))
         .route("/api/updater/check", post(post_updater_check))

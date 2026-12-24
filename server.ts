@@ -198,6 +198,7 @@ async function createServer() {
 
   let configuredHotkeyRecord = 'F8';
   let configuredHotkeyBookmark = 'F9';
+  let configuredOverlayEnabled = true;
 
   // Desktop capability & configuration snapshot
   app.get('/api/config/desktop', (req: Request, res: Response) => {
@@ -210,6 +211,7 @@ async function createServer() {
       globalHotkeysEnabled: true,
       hotkeyRecord: configuredHotkeyRecord,
       hotkeyBookmark: configuredHotkeyBookmark,
+      overlayEnabled: configuredOverlayEnabled,
     });
   });
 
@@ -243,7 +245,7 @@ async function createServer() {
     }
   });
 
-  // Update desktop preferences (OBS output folder & hotkeys)
+  // Update desktop preferences (OBS output folder, hotkeys & overlay)
   app.post('/api/desktop/settings', (req: Request, res: Response) => {
     if (!isLoopbackRequest(req)) {
       res.status(403).json({ error: 'Desktop settings are local-only.', code: 'LOOPBACK_ONLY' });
@@ -258,6 +260,9 @@ async function createServer() {
     if (typeof req.body?.hotkeyBookmark === 'string' && req.body.hotkeyBookmark.trim()) {
       configuredHotkeyBookmark = req.body.hotkeyBookmark.trim();
     }
+    if (typeof req.body?.overlayEnabled === 'boolean') {
+      configuredOverlayEnabled = req.body.overlayEnabled;
+    }
     res.json({
       apiKeyConfigured: worker.getStatus().apiKeyConfigured,
       canWriteApiKey: true,
@@ -267,12 +272,54 @@ async function createServer() {
       globalHotkeysEnabled: Boolean(req.body?.globalHotkeysEnabled ?? true),
       hotkeyRecord: configuredHotkeyRecord,
       hotkeyBookmark: configuredHotkeyBookmark,
+      overlayEnabled: configuredOverlayEnabled,
     });
   });
 
   // Global hotkey event queue (populated natively in Tauri Rust core)
   app.get('/api/desktop/events', (_req: Request, res: Response) => {
     res.json({ events: [] });
+  });
+
+  app.get('/api/desktop/overlay', (_req: Request, res: Response) => {
+    res.json({
+      visible: false,
+      seq: 0,
+      kind: 'recording',
+      title: 'Recording Match',
+      subtitle: 'Auto-capturing League gameplay',
+      hotkeyRecord: configuredHotkeyRecord,
+      hotkeyBookmark: configuredHotkeyBookmark,
+      durationMs: 4500,
+    });
+  });
+
+  app.post('/api/desktop/overlay', (req: Request, res: Response) => {
+    const title =
+      typeof req.body?.title === 'string' && req.body.title.trim()
+        ? req.body.title.trim()
+        : 'Recording Match';
+    const subtitle =
+      typeof req.body?.subtitle === 'string' && req.body.subtitle.trim()
+        ? req.body.subtitle.trim()
+        : 'Auto-capturing League gameplay';
+    const durationMs =
+      typeof req.body?.durationMs === 'number' && Number.isFinite(req.body.durationMs)
+        ? Math.min(12000, Math.max(1500, req.body.durationMs))
+        : 4500;
+    res.json({
+      ok: true,
+      overlay: {
+        visible: true,
+        seq: Date.now(),
+        kind: typeof req.body?.kind === 'string' ? req.body.kind : 'recording',
+        title,
+        subtitle,
+        hotkeyRecord: configuredHotkeyRecord,
+        hotkeyBookmark: configuredHotkeyBookmark,
+        durationMs,
+      },
+    });
   });
 
   app.post('/api/desktop/window', (_req: Request, res: Response) => {

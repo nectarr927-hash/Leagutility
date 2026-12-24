@@ -7,6 +7,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
+use crate::api::DesktopRuntime;
 use crate::match_parser::parse_riot_match_data;
 use crate::models::{
     ParsedRiotMatch, RecentMatchesResponse, RiotIdParts, RiotSummonerProfile, WorkerState,
@@ -87,12 +88,13 @@ struct WorkerInner {
 pub struct RiotMatchWorker {
     riot: RiotApiClient,
     obs: ObsBridge,
+    desktop: DesktopRuntime,
     live_http: Client,
     inner: Arc<Mutex<WorkerInner>>,
 }
 
 impl RiotMatchWorker {
-    pub fn new(riot: RiotApiClient, obs: ObsBridge) -> Self {
+    pub fn new(riot: RiotApiClient, obs: ObsBridge, desktop: DesktopRuntime) -> Self {
         // Dedicated loopback-only client for League's self-signed localhost ports (2999 & LCU).
         let live_http = Client::builder()
             .danger_accept_invalid_certs(true)
@@ -107,6 +109,7 @@ impl RiotMatchWorker {
         let worker = Self {
             riot,
             obs,
+            desktop,
             live_http,
             inner: Arc::new(Mutex::new(WorkerInner {
                 state: if auto_start {
@@ -174,8 +177,19 @@ impl RiotMatchWorker {
 
                         if first_frame && this.obs.is_auto_record_enabled().await {
                             let obs = this.obs.clone();
+                            let desktop = this.desktop.clone();
                             tokio::spawn(async move {
-                                let _ = obs.start_recording().await;
+                                if obs.start_recording().await.is_ok() {
+                                    desktop
+                                        .show_recording_overlay(
+                                            "recording",
+                                            "Recording Match",
+                                            "Auto-capturing League gameplay",
+                                            4500,
+                                            false,
+                                        )
+                                        .await;
+                                }
                             });
                         }
 

@@ -25243,6 +25243,7 @@ async function createServer() {
   });
   let configuredHotkeyRecord = "F8";
   let configuredHotkeyBookmark = "F9";
+  let configuredOverlayEnabled = true;
   app.get("/api/config/desktop", (req, res) => {
     res.json({
       apiKeyConfigured: worker.getStatus().apiKeyConfigured,
@@ -25252,7 +25253,8 @@ async function createServer() {
       autostartEnabled: false,
       globalHotkeysEnabled: true,
       hotkeyRecord: configuredHotkeyRecord,
-      hotkeyBookmark: configuredHotkeyBookmark
+      hotkeyBookmark: configuredHotkeyBookmark,
+      overlayEnabled: configuredOverlayEnabled
     });
   });
   app.post("/api/config/riot-key", (req, res) => {
@@ -25297,6 +25299,9 @@ async function createServer() {
     if (typeof req.body?.hotkeyBookmark === "string" && req.body.hotkeyBookmark.trim()) {
       configuredHotkeyBookmark = req.body.hotkeyBookmark.trim();
     }
+    if (typeof req.body?.overlayEnabled === "boolean") {
+      configuredOverlayEnabled = req.body.overlayEnabled;
+    }
     res.json({
       apiKeyConfigured: worker.getStatus().apiKeyConfigured,
       canWriteApiKey: true,
@@ -25305,11 +25310,42 @@ async function createServer() {
       autostartEnabled: false,
       globalHotkeysEnabled: Boolean(req.body?.globalHotkeysEnabled ?? true),
       hotkeyRecord: configuredHotkeyRecord,
-      hotkeyBookmark: configuredHotkeyBookmark
+      hotkeyBookmark: configuredHotkeyBookmark,
+      overlayEnabled: configuredOverlayEnabled
     });
   });
   app.get("/api/desktop/events", (_req, res) => {
     res.json({ events: [] });
+  });
+  app.get("/api/desktop/overlay", (_req, res) => {
+    res.json({
+      visible: false,
+      seq: 0,
+      kind: "recording",
+      title: "Recording Match",
+      subtitle: "Auto-capturing League gameplay",
+      hotkeyRecord: configuredHotkeyRecord,
+      hotkeyBookmark: configuredHotkeyBookmark,
+      durationMs: 4500
+    });
+  });
+  app.post("/api/desktop/overlay", (req, res) => {
+    const title = typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim() : "Recording Match";
+    const subtitle = typeof req.body?.subtitle === "string" && req.body.subtitle.trim() ? req.body.subtitle.trim() : "Auto-capturing League gameplay";
+    const durationMs = typeof req.body?.durationMs === "number" && Number.isFinite(req.body.durationMs) ? Math.min(12e3, Math.max(1500, req.body.durationMs)) : 4500;
+    res.json({
+      ok: true,
+      overlay: {
+        visible: true,
+        seq: Date.now(),
+        kind: typeof req.body?.kind === "string" ? req.body.kind : "recording",
+        title,
+        subtitle,
+        hotkeyRecord: configuredHotkeyRecord,
+        hotkeyBookmark: configuredHotkeyBookmark,
+        durationMs
+      }
+    });
   });
   app.post("/api/desktop/window", (_req, res) => {
     res.json({ ok: false, desktopOnly: true });

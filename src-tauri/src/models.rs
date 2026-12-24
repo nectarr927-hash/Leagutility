@@ -198,6 +198,30 @@ pub struct DesktopConfigStatus {
     pub global_hotkeys_enabled: bool,
     pub hotkey_record: String,
     pub hotkey_bookmark: String,
+    pub overlay_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayStatePayload {
+    pub visible: bool,
+    pub seq: u64,
+    pub kind: String,
+    pub title: String,
+    pub subtitle: String,
+    pub hotkey_record: String,
+    pub hotkey_bookmark: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayTriggerBody {
+    pub kind: Option<String>,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub force: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -234,6 +258,7 @@ pub struct DesktopSettingsBody {
     pub global_hotkeys_enabled: Option<bool>,
     pub hotkey_record: Option<String>,
     pub hotkey_bookmark: Option<String>,
+    pub overlay_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
