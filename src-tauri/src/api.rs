@@ -365,7 +365,7 @@ impl DesktopRuntime {
                 let js = format!(
                     "window.__LEAGUTILITY_SET_OVERLAY__ && window.__LEAGUTILITY_SET_OVERLAY__({json_str});"
                 );
-                let _ = win.eval(&js);
+                let _ = win.eval(js);
             }
             let _ = win.show();
         }
@@ -387,7 +387,7 @@ impl DesktopRuntime {
                 let hide_js = format!(
                     "window.__LEAGUTILITY_HIDE_OVERLAY__ && window.__LEAGUTILITY_HIDE_OVERLAY__({seq});"
                 );
-                let _ = win.eval(&hide_js);
+                let _ = win.eval(hide_js);
             }
             tokio::time::sleep(Duration::from_millis(280)).await;
             if seq_ref.load(Ordering::SeqCst) != seq {

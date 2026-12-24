@@ -267,7 +267,7 @@ fn main() {
                 .visible(false)
                 .initialization_script(&init_script);
             #[cfg(target_os = "windows")]
-            let overlay_builder = overlay_builder.no_redirection_bitmap();
+            let overlay_builder = overlay_builder.no_redirection_bitmap(true);
             if let Ok(overlay_win) = overlay_builder.build() {
                 let _ = overlay_win.set_ignore_cursor_events(true);
             }
