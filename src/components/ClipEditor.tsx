@@ -850,16 +850,16 @@ export function ClipEditor({
                       onError={(e) => {
                         setIsPlaying(false);
                         const err = e.currentTarget.error;
-                        let reason =
-                          'Could not decode this clip in WebView2 (unsupported codec such as HEVC/AV1 or incomplete container).';
+                        const detail = err?.message?.trim() ? ` (${err.message.trim()})` : '';
+                        let reason = `Could not decode this clip in WebView2 (unsupported codec such as HEVC/AV1 or incomplete container)${detail}.`;
                         if (err?.code === MediaError.MEDIA_ERR_NETWORK) {
-                          reason = 'Local video stream was interrupted (MEDIA_ERR_NETWORK).';
+                          reason = `Local video stream was interrupted (MEDIA_ERR_NETWORK)${detail}.`;
                         } else if (err?.code === MediaError.MEDIA_ERR_DECODE) {
                           reason =
-                            'Video decoding failed (MEDIA_ERR_DECODE). Use Repair / Convert below to rebuild an H.264 MP4.';
+                            `Video decoding failed (MEDIA_ERR_DECODE)${detail}. Use Repair / Convert below to rebuild an H.264 MP4.`;
                         } else if (err?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
                           reason =
-                            'Unsupported codec or container in WebView2 (MEDIA_ERR_SRC_NOT_SUPPORTED). Use Repair / Convert below.';
+                            `Unsupported codec or container in WebView2 (MEDIA_ERR_SRC_NOT_SUPPORTED)${detail}. Use Repair / Convert below.`;
                         }
                         setVideoError(reason);
                       }}

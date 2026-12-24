@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": "default-src 'self' tauri: http://tauri.localhost https://tauri.localhost; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://ddragon.leagueoflegends.com data: blob:; media-src 'self' blob: data:; connect-src 'self' http://127.0.0.1:* https://ddragon.leagueoflegends.com"
+      "csp": "default-src 'self' tauri: http://tauri.localhost https://tauri.localhost; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https://ddragon.leagueoflegends.com data: blob:; media-src 'self' http://127.0.0.1:* blob: data:; connect-src 'self' http://127.0.0.1:* https://ddragon.leagueoflegends.com"
     }
   },
   "bundle": {

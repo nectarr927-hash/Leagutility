@@ -1447,6 +1447,14 @@ impl ObsBridge {
         let probe_stderr = String::from_utf8_lossy(&probe_output.stderr).to_ascii_lowercase();
 
         let is_h264 = probe_stderr.contains("video: h264");
+        let is_8bit_420 = probe_stderr.contains("yuv420p")
+            && !probe_stderr.contains("yuv420p10")
+            && !probe_stderr.contains("yuv420p12")
+            && !probe_stderr.contains("yuv422p")
+            && !probe_stderr.contains("yuv444p")
+            && !probe_stderr.contains("high 10")
+            && !probe_stderr.contains("high 4:4:4")
+            && !probe_stderr.contains("high 4:2:2");
         let is_aac = probe_stderr.contains("audio: aac");
 
         let parent = source_path
@@ -1473,13 +1481,22 @@ impl ObsBridge {
             let bin = ffmpeg.clone();
             async move {
                 let mut cmd = Command::new(&bin);
-                cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::null());
+                cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::piped());
                 #[cfg(target_os = "windows")]
                 {
                     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
                     cmd.creation_flags(CREATE_NO_WINDOW);
                 }
-                cmd.status().await
+                cmd.output().await.map(|out| {
+                    let tail = String::from_utf8_lossy(&out.stderr)
+                        .lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    (out.status.success(), tail)
+                })
             }
         };
 
@@ -1487,7 +1504,7 @@ impl ObsBridge {
         let tmp_str = temp_path.to_string_lossy().to_string();
         let mode: &'static str;
 
-        if is_h264 {
+        if is_h264 && is_8bit_420 {
             mode = "remux";
             let mut args = vec!["-y".to_string(), "-i".to_string(), src_str.clone(), "-c:v".to_string(), "copy".to_string()];
             if is_aac {
@@ -1496,10 +1513,15 @@ impl ObsBridge {
                 args.extend(["-c:a".to_string(), "aac".to_string(), "-b:a".to_string(), "160k".to_string()]);
             }
             args.extend(["-movflags".to_string(), "+faststart".to_string(), tmp_str.clone()]);
-            let ok = run_ffmpeg(args).await.map(|s| s.success()).unwrap_or(false);
+            let (ok, err_tail) = run_ffmpeg(args).await.unwrap_or((false, String::new()));
             if !ok {
                 let _ = std::fs::remove_file(&temp_path);
-                return Err("FFmpeg failed to remux the H.264 recording.".to_string());
+                let msg = if err_tail.is_empty() {
+                    "FFmpeg failed to remux the H.264 recording.".to_string()
+                } else {
+                    format!("FFmpeg failed to remux the H.264 recording ({err_tail}).")
+                };
+                return Err(msg);
             }
         } else {
             mode = "transcode";
@@ -1511,6 +1533,7 @@ impl ObsBridge {
                 _ => None,
             };
             let mut ok = false;
+            let mut err_tail = String::new();
             if let Some(hw) = hw_encoder {
                 let args = vec![
                     "-y".to_string(),
@@ -1528,7 +1551,11 @@ impl ObsBridge {
                     "+faststart".to_string(),
                     tmp_str.clone(),
                 ];
-                ok = run_ffmpeg(args).await.map(|s| s.success()).unwrap_or(false);
+                let res = run_ffmpeg(args).await.unwrap_or((false, String::new()));
+                ok = res.0;
+                if !ok {
+                    err_tail = res.1;
+                }
             }
             if !ok {
                 let _ = std::fs::remove_file(&temp_path);
@@ -1552,11 +1579,18 @@ impl ObsBridge {
                     "+faststart".to_string(),
                     tmp_str,
                 ];
-                ok = run_ffmpeg(args).await.map(|s| s.success()).unwrap_or(false);
+                let res = run_ffmpeg(args).await.unwrap_or((false, String::new()));
+                ok = res.0;
+                err_tail = res.1;
             }
             if !ok {
                 let _ = std::fs::remove_file(&temp_path);
-                return Err("FFmpeg could not convert this video to H.264 MP4.".to_string());
+                let msg = if err_tail.is_empty() {
+                    "FFmpeg could not convert this video to H.264 MP4.".to_string()
+                } else {
+                    format!("FFmpeg could not convert this video to H.264 MP4 ({err_tail}).")
+                };
+                return Err(msg);
             }
         }
 

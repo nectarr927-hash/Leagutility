@@ -556,20 +556,21 @@ export function MatchReplay({
                         const err = e.currentTarget.error;
                         const fileExt =
                           activeVod?.nativeFileName?.split('.').pop()?.toUpperCase() ?? '';
+                        const detail = err?.message?.trim() ? ` (${err.message.trim()})` : '';
                         let reason =
-                          'Could not decode this video inside WebView2 (unsupported codec such as HEVC/AV1 or incomplete MP4 header).';
+                          `Could not decode this video inside WebView2 (unsupported codec such as HEVC/AV1 or incomplete MP4 header)${detail}.`;
                         if (fileExt === 'MKV') {
                           reason =
-                            'MKV containers cannot play directly in WebView2. Click Repair / Convert below to remux it to playable H.264 MP4.';
+                            `MKV containers cannot play directly in WebView2${detail}. Click Repair / Convert below to remux it to playable H.264 MP4.`;
                         } else if (err?.code === MediaError.MEDIA_ERR_NETWORK) {
                           reason =
-                            'Local video stream was interrupted (MEDIA_ERR_NETWORK). Check that the file is not moved or locked.';
+                            `Local video stream was interrupted (MEDIA_ERR_NETWORK)${detail}. Check that the file is not moved or locked.`;
                         } else if (err?.code === MediaError.MEDIA_ERR_DECODE) {
                           reason =
-                            'Video decoding failed (MEDIA_ERR_DECODE). Click Repair / Convert below to rebuild a WebView2-compatible H.264 MP4.';
+                            `Video decoding failed (MEDIA_ERR_DECODE)${detail}. Click Repair / Convert below to rebuild a WebView2-compatible H.264 MP4.`;
                         } else if (err?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
                           reason =
-                            'Codec or container is not supported in WebView2 (MEDIA_ERR_SRC_NOT_SUPPORTED — often fragmented MP4 or HEVC). Click Repair / Convert below.';
+                            `Codec or container is not supported in WebView2 (MEDIA_ERR_SRC_NOT_SUPPORTED — often fragmented MP4 or HEVC)${detail}. Click Repair / Convert below.`;
                         }
                         setVideoError(reason);
                       }}
