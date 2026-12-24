@@ -1427,7 +1427,7 @@ impl ObsBridge {
             let bin = ffmpeg.clone();
             async move {
                 let mut cmd = Command::new(&bin);
-                cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::piped());
+                cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::null());
                 #[cfg(target_os = "windows")]
                 {
                     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -1878,6 +1878,7 @@ fn hide_windows_for_pid(target_pid: u32) -> u32 {
         hidden: u32,
     }
 
+    #[link(name = "user32")]
     extern "system" {
         fn EnumWindows(
             cb: Option<unsafe extern "system" fn(*mut c_void, isize) -> i32>,
@@ -1889,12 +1890,14 @@ fn hide_windows_for_pid(target_pid: u32) -> u32 {
     }
 
     unsafe extern "system" fn enum_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
-        let ctx = &mut *(lparam as *mut HideCtx);
-        let mut win_pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, &mut win_pid);
-        if win_pid == ctx.pid && IsWindowVisible(hwnd) != 0 {
-            ShowWindow(hwnd, SW_HIDE);
-            ctx.hidden += 1;
+        unsafe {
+            let ctx = &mut *(lparam as *mut HideCtx);
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == ctx.pid && IsWindowVisible(hwnd) != 0 {
+                ShowWindow(hwnd, SW_HIDE);
+                ctx.hidden += 1;
+            }
         }
         1
     }
