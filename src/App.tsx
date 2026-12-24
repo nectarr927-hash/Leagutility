@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Copy, Menu, Minus, RefreshCw, Settings, Square, X, Zap } from 'lucide-react';
 import { AccountBuilds } from './components/AccountBuilds';
+import { BuildsView } from './components/BuildsView';
 import { ClipEditor } from './components/ClipEditor';
 import { GameLibrary } from './components/GameLibrary';
 import { MatchReplay } from './components/MatchReplay';
@@ -143,6 +144,7 @@ function buildChampionStatsFromMatches(
       existing.wins += isWin ? 1 : 0;
       existing.losses += isWin ? 0 : 1;
       existing.cs += m.cs;
+      existing.dmg += m.damageDealt ?? 0;
       existing.kills += m.kills;
       existing.mins += mins;
     } else {
@@ -152,7 +154,7 @@ function buildChampionStatsFromMatches(
         wins: isWin ? 1 : 0,
         losses: isWin ? 0 : 1,
         cs: m.cs,
-        dmg: 0,
+        dmg: m.damageDealt ?? 0,
         kills: m.kills,
         mins,
         queue: m.queueKey,
@@ -166,7 +168,7 @@ function buildChampionStatsFromMatches(
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState<ViewId>('library');
+  const [activeView, setActiveView] = useState<ViewId>('account');
   const [selectedMatchId, setSelectedMatchId] = useState<string>('');
   const [activeVodId, setActiveVodId] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
@@ -274,15 +276,24 @@ export default function App() {
       .catch(() => {
         // Ignore if backend unavailable
       });
-    apiFetch('/api/updater/status')
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data = (await res.json()) as UpdaterStatus;
-        setUpdaterStatus(data);
-      })
-      .catch(() => {
-        // Ignore if backend unavailable
-      });
+    const fetchUpdaterStatus = () => {
+      apiFetch('/api/updater/status')
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = (await res.json()) as UpdaterStatus;
+          setUpdaterStatus(data);
+        })
+        .catch(() => {
+          // Ignore if backend unavailable
+        });
+    };
+    fetchUpdaterStatus();
+    const initialRetry = window.setTimeout(fetchUpdaterStatus, 6000);
+    const periodicPoll = window.setInterval(fetchUpdaterStatus, 5 * 60 * 1000);
+    return () => {
+      window.clearTimeout(initialRetry);
+      window.clearInterval(periodicPoll);
+    };
   }, []);
 
   // Poll updater status while checking or downloading an update
@@ -786,7 +797,7 @@ export default function App() {
         if (claimedMatches.has(m.id)) return false;
         const endTs = m.gameEndTimestamp as number;
         const timeDiff = vod.createdAt - endTs;
-        const closeInTime = timeDiff >= -30_000 && timeDiff <= 90_000;
+        const closeInTime = timeDiff >= -45_000 && timeDiff <= 150_000;
         const closeDuration =
           vod.durationSec > 0 && m.durationSeconds > 0
             ? Math.abs(vod.durationSec - m.durationSeconds) <= 120
@@ -973,7 +984,7 @@ export default function App() {
   }, [workerStatus?.running, showToast]);
 
   const handleFetchLatestMatch = useCallback(
-    async (rawRiotId: string, count = 5) => {
+    async (rawRiotId: string, count = 20) => {
       const cleaned = rawRiotId.trim();
       if (!cleaned.includes('#')) {
         setLookupError('Enter a full Riot ID including tag line (example: YourName#NA1).');
@@ -1036,7 +1047,7 @@ export default function App() {
       ? `${summonerProfile.gameName}#${summonerProfile.tagLine}`
       : linkedRiotId;
     if (!target) return;
-    await handleFetchLatestMatch(target, 5);
+    await handleFetchLatestMatch(target, 20);
   }, [summonerProfile, linkedRiotId, handleFetchLatestMatch]);
 
   // Auto-sync once on launch when Riot ID is linked and API key is configured
@@ -1049,7 +1060,7 @@ export default function App() {
       : linkedRiotId;
     if (!target) return;
     autoSyncedLaunchRef.current = true;
-    void handleFetchLatestMatch(target, 5);
+    void handleFetchLatestMatch(target, 20);
   }, [
     settings.autoSyncOnLaunch,
     workerStatus?.apiKeyConfigured,
@@ -1337,7 +1348,7 @@ export default function App() {
         const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
         void handleScanObsFolder(targetDir);
         showToast(
-          `Saved ${settings.replayBufferSec}s highlight clip to Clips/ (${settings.hotkeyBookmark})`
+          `Saved ${settings.replayBufferSec}s highlight clip (${settings.hotkeyBookmark})`
         );
       } else {
         showToast(data.error || 'Could not save instant replay clip.');
@@ -1662,21 +1673,14 @@ export default function App() {
       showToast(`Live highlight marked at ${mm}:${ss} (${settings.hotkeyBookmark})`);
       return;
     }
-    if (activeVodId) {
-      playBookmarkCue(settings.soundCuesEnabled);
-      handleAddVodBookmark(activeVodId, 0);
-    } else {
-      showToast(
-        `Start recording (${settings.hotkeyRecord}) or enable Replay Buffer before pressing ${settings.hotkeyBookmark}`
-      );
-    }
+    showToast(
+      `Start recording (${settings.hotkeyRecord}) or press Bookmark inside Replay before using ${settings.hotkeyBookmark}`
+    );
   }, [
     obsStatus?.available,
     obsStatus?.replayBufferActive,
     handleSaveReplayClip,
     isRecording,
-    activeVodId,
-    handleAddVodBookmark,
     settings.soundCuesEnabled,
     settings.hotkeyRecord,
     settings.hotkeyBookmark,
@@ -2225,6 +2229,9 @@ export default function App() {
             delete next[vod.id];
             return next;
           });
+          setFetchedMatches((prev) =>
+            prev.map((m) => (m.vodId === vod.id ? { ...m, vodId: newId } : m))
+          );
           if (activeVodId === vod.id) {
             setActiveVodId(newId);
           }
@@ -2284,6 +2291,11 @@ export default function App() {
           delete next[vod.id];
           return next;
         });
+        if (nextId !== vod.id) {
+          setFetchedMatches((prev) =>
+            prev.map((m) => (m.vodId === vod.id ? { ...m, vodId: nextId } : m))
+          );
+        }
         if (activeVodId === vod.id) {
           setActiveVodId(nextId);
         }
@@ -2394,6 +2406,17 @@ export default function App() {
           return unlinked;
         })
       );
+      setNativeVodOverrides((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [vid, ov] of Object.entries(next)) {
+          if (ov.matchId === matchId) {
+            next[vid] = { ...ov, matchId: undefined };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
       if (activeView === 'replay' && selectedMatchId === matchId) {
         setActiveView('library');
       }
@@ -2414,6 +2437,17 @@ export default function App() {
         return unlinked;
       })
     );
+    setNativeVodOverrides((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [vid, ov] of Object.entries(next)) {
+        if (ov.matchId) {
+          next[vid] = { ...ov, matchId: undefined };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
     showToast('Cleared match history');
   }, [showToast]);
 
@@ -2572,7 +2606,7 @@ export default function App() {
         <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
-            onClick={() => setActiveView('library')}
+            onClick={() => setActiveView('account')}
             className="w-52 px-2 flex items-center gap-2 text-on-surface cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary rounded shrink-0"
           >
             <span className="inline-flex items-center justify-center w-6 h-6 rounded bg-primary text-on-primary shrink-0">
@@ -2746,7 +2780,6 @@ export default function App() {
         <Sidebar
           activeView={activeView}
           onNavigate={setActiveView}
-          recordedCount={vods.length}
           clipsBadgeCount={vods.filter((v) => v.isClip || !v.matchId).length}
           storageUsedBytes={storageUsedBytes}
           storageCapGb={settings.storageCapGb}
@@ -2766,7 +2799,7 @@ export default function App() {
         />
 
         {/* Active Studio View (Inset Desktop Surface matching reference screenshots) */}
-        <div className="flex-1 flex flex-col min-w-0 lg:mr-2 lg:mb-2 lg:rounded-xl bg-surface lg:border lg:border-outline-variant overflow-hidden">
+        <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:mr-2 lg:mb-2 lg:rounded-xl bg-surface lg:border lg:border-outline-variant/40 lg:shadow-[var(--studio-panel-shadow)] overflow-hidden">
           <UpdateBanner
             updater={updaterStatus}
             dismissedVersion={dismissedUpdateVersion}
@@ -2876,8 +2909,15 @@ export default function App() {
             matches={fetchedMatches}
             rankSnapshots={rankSnapshots}
             championStats={championStats}
-            savedBuilds={savedBuilds}
             onLogMatch={handleLogMatch}
+            onOpenReplay={handleOpenReplay}
+            onOpenGames={() => setActiveView('library')}
+          />
+        )}
+
+        {activeView === 'builds' && (
+          <BuildsView
+            savedBuilds={savedBuilds}
             onSaveBuild={handleSaveBuild}
             onDeleteBuild={handleDeleteBuild}
           />

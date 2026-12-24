@@ -623,9 +623,46 @@ async function createServer() {
     const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
 
     if (rangeHeader.startsWith('bytes=')) {
-      const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
-      const start = Math.min(Number(startStr) || 0, Math.max(0, totalSize - 1));
-      const requestedEnd = endStr ? Number(endStr) : Math.min(start + 4 * 1024 * 1024 - 1, totalSize - 1);
+      const rangeVal = rangeHeader.slice('bytes='.length).trim();
+      const dashIdx = rangeVal.indexOf('-');
+      if (dashIdx === -1 || totalSize === 0) {
+        res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+        return;
+      }
+      const startStr = rangeVal.slice(0, dashIdx).trim();
+      const endStr = rangeVal.slice(dashIdx + 1).trim();
+
+      let start: number;
+      let requestedEnd: number;
+
+      if (!startStr && endStr) {
+        // Suffix range: bytes=-N
+        const suffix = Number(endStr);
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+          return;
+        }
+        start = Math.max(0, totalSize - Math.floor(suffix));
+        requestedEnd = totalSize - 1;
+      } else {
+        start = Number(startStr);
+        if (!Number.isFinite(start) || start < 0 || start >= totalSize) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+          return;
+        }
+        start = Math.floor(start);
+        if (endStr) {
+          const parsedEnd = Number(endStr);
+          if (!Number.isFinite(parsedEnd) || parsedEnd < start) {
+            res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+            return;
+          }
+          requestedEnd = Math.min(Math.floor(parsedEnd), totalSize - 1);
+        } else {
+          requestedEnd = Math.min(start + 4 * 1024 * 1024 - 1, totalSize - 1);
+        }
+      }
+
       const end = Math.min(Math.max(start, requestedEnd), totalSize - 1);
       const chunkSize = end - start + 1;
       res.status(206);
@@ -718,8 +755,8 @@ async function createServer() {
       return;
     }
 
-    const requestedCount = typeof body.count === 'number' ? body.count : 5;
-    const safeCount = Math.min(10, Math.max(1, Math.floor(requestedCount)));
+    const requestedCount = typeof body.count === 'number' ? body.count : 20;
+    const safeCount = Math.min(20, Math.max(1, Math.floor(requestedCount)));
 
     try {
       const result = await worker.lookupRecentMatches(

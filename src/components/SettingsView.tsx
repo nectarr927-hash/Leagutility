@@ -193,8 +193,11 @@ export function SettingsView({
       setObsDirDraft((prev) => (prev ? prev : nextDefault));
     }
   }, [settings.obsOutputDir, desktopConfig?.obsOutputDir]);
-  const [syncCount, setSyncCount] = useState(5);
+  const [syncCount, setSyncCount] = useState(20);
   const [iconFailed, setIconFailed] = useState(false);
+  useEffect(() => {
+    setIconFailed(false);
+  }, [summonerProfile?.profileIconId]);
   const [capturingKeyFor, setCapturingKeyFor] = useState<'record' | 'bookmark' | null>(null);
 
   useEffect(() => {
@@ -245,7 +248,7 @@ export function SettingsView({
 
   return (
     <div className="flex-1 flex flex-col min-w-0">
-      <header className="px-6 py-4 border-b border-outline-variant bg-surface flex flex-wrap items-center justify-between gap-4">
+      <header className="px-6 py-4 border-b border-outline-variant/45 bg-surface flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2.5">
           <Settings className="w-5 h-5 text-on-surface-variant" aria-hidden="true" />
           <h1 className="font-headline text-[24px] leading-[30px] tracking-tight font-bold text-on-surface">
@@ -294,7 +297,7 @@ export function SettingsView({
 
         {/* 0. Linked Riot Account */}
         {activeTab === 'account' && (
-        <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-4">
+        <section className="rounded-md bg-surface-container-lowest border border-outline-variant/45 p-6 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">
@@ -357,6 +360,7 @@ export function SettingsView({
                   <option value={1}>1 game</option>
                   <option value={5}>5 games</option>
                   <option value={10}>10 games</option>
+                  <option value={20}>20 games</option>
                 </select>
                 <button
                   type="button"
@@ -435,6 +439,7 @@ export function SettingsView({
                 <option value={1}>1 game</option>
                 <option value={5}>5 games</option>
                 <option value={10}>10 games</option>
+                <option value={20}>20 games</option>
               </select>
               <button
                 type="submit"
@@ -546,7 +551,7 @@ export function SettingsView({
         {/* 1. Native OBS Recording Engine */}
         {activeTab === 'recording' && (
         <>
-        <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-4">
+        <section className="rounded-md bg-surface-container-lowest border border-outline-variant/45 p-6 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">
@@ -954,7 +959,7 @@ export function SettingsView({
         </section>
 
         {/* 1b. Storage Cap, Auto-Cleanup & OBS Output Folder */}
-        <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-5">
+        <section className="rounded-md bg-surface-container-lowest border border-outline-variant/45 p-6 flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <HardDrive className="w-4 h-4 text-on-surface-variant" aria-hidden="true" />
@@ -1113,7 +1118,7 @@ export function SettingsView({
         {/* 1c. Windows Desktop Options */}
         {activeTab === 'desktop' && (
         <>
-        <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-3">
+        <section className="rounded-md bg-surface-container-lowest border border-outline-variant/45 p-6 flex flex-col gap-3">
           <div>
             <h2 className="font-headline text-[18px] font-semibold text-on-surface">
               Windows Desktop
@@ -1322,7 +1327,7 @@ export function SettingsView({
           </div>
         </section>
 
-        <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-4">
+        <section className="rounded-md bg-surface-container-lowest border border-outline-variant/45 p-6 flex flex-col gap-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">
@@ -1457,7 +1462,7 @@ export function SettingsView({
 
         {/* 2. Discord Webhook */}
         {activeTab === 'discord' && (
-        <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-4">
+        <section className="rounded-md bg-surface-container-lowest border border-outline-variant/45 p-6 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">
@@ -1537,7 +1542,7 @@ export function SettingsView({
 
         {/* 3. Appearance & Themes */}
         {activeTab === 'appearance' && (
-        <section className="rounded-md bg-surface-container-lowest border border-outline-variant p-6 flex flex-col gap-4">
+        <section className="rounded-md bg-surface-container-lowest border border-outline-variant/45 p-6 flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-headline text-[18px] font-semibold text-on-surface">

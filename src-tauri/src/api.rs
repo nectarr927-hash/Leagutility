@@ -46,6 +46,15 @@ const ALLOWED_ORIGINS: &[&str] = &[
     "http://127.0.0.1:3000",
 ];
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedDesktopSettings {
+    pub obs_output_dir: String,
+    pub global_hotkeys_enabled: bool,
+    pub hotkey_record: String,
+    pub hotkey_bookmark: String,
+}
+
 #[derive(Clone)]
 pub struct DesktopRuntime {
     pub obs_output_dir: Arc<RwLock<String>>,
@@ -53,6 +62,7 @@ pub struct DesktopRuntime {
     pub global_hotkeys_enabled: Arc<RwLock<bool>>,
     pub hotkey_record: Arc<RwLock<String>>,
     pub hotkey_bookmark: Arc<RwLock<String>>,
+    pub settings_file_path: Option<PathBuf>,
     pub events: Arc<Mutex<Vec<DesktopEventItem>>>,
     pub app_handle: Arc<RwLock<Option<tauri::AppHandle>>>,
 }
@@ -177,15 +187,79 @@ pub fn rebind_desktop_hotkeys(app: &tauri::AppHandle, desktop: &DesktopRuntime) 
 }
 
 impl DesktopRuntime {
-    pub fn new(initial_obs_dir: String, autostart: bool) -> Self {
+    pub fn new(
+        initial_obs_dir: String,
+        autostart: bool,
+        settings_file_path: Option<PathBuf>,
+    ) -> Self {
+        let persisted = settings_file_path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|raw| serde_json::from_str::<PersistedDesktopSettings>(&raw).ok());
+
+        let obs_dir = persisted
+            .as_ref()
+            .map(|p| p.obs_output_dir.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(initial_obs_dir);
+        let global_hotkeys = persisted
+            .as_ref()
+            .map(|p| p.global_hotkeys_enabled)
+            .unwrap_or(true);
+        let hotkey_rec = persisted
+            .as_ref()
+            .map(|p| p.hotkey_record.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "F8".to_string());
+        let hotkey_bm = persisted
+            .as_ref()
+            .map(|p| p.hotkey_bookmark.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "F9".to_string());
+
         Self {
-            obs_output_dir: Arc::new(RwLock::new(initial_obs_dir)),
+            obs_output_dir: Arc::new(RwLock::new(obs_dir)),
             autostart_enabled: Arc::new(RwLock::new(autostart)),
-            global_hotkeys_enabled: Arc::new(RwLock::new(true)),
-            hotkey_record: Arc::new(RwLock::new("F8".to_string())),
-            hotkey_bookmark: Arc::new(RwLock::new("F9".to_string())),
+            global_hotkeys_enabled: Arc::new(RwLock::new(global_hotkeys)),
+            hotkey_record: Arc::new(RwLock::new(hotkey_rec)),
+            hotkey_bookmark: Arc::new(RwLock::new(hotkey_bm)),
+            settings_file_path,
             events: Arc::new(Mutex::new(Vec::new())),
             app_handle: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub fn save_to_disk(&self) {
+        let Some(ref path) = self.settings_file_path else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let payload = PersistedDesktopSettings {
+            obs_output_dir: self
+                .obs_output_dir
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_default(),
+            global_hotkeys_enabled: self
+                .global_hotkeys_enabled
+                .read()
+                .map(|g| *g)
+                .unwrap_or(true),
+            hotkey_record: self
+                .hotkey_record
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "F8".to_string()),
+            hotkey_bookmark: self
+                .hotkey_bookmark
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "F9".to_string()),
+        };
+        if let Ok(json_str) = serde_json::to_string_pretty(&payload) {
+            let _ = std::fs::write(path, json_str);
         }
     }
 
@@ -855,6 +929,7 @@ async fn post_desktop_settings(
         }
     }
 
+    state.desktop.save_to_disk();
     get_config_desktop(State(state)).await
 }
 
@@ -1001,19 +1076,21 @@ async fn get_obs_files(
                     None => raw_name.to_string(),
                 };
                 let manifest = ObsBridge::read_recording_manifest(&path);
+                let lower = raw_name.to_ascii_lowercase();
                 let is_clip = prefix.is_some()
-                    || raw_name.starts_with("Clip_")
-                    || raw_name.starts_with("Replay ");
+                    || lower.starts_with("clip_")
+                    || lower.starts_with("replay")
+                    || lower.contains("clip");
                 files.push(ObsRecordingFile {
                     name: rel_name,
                     size_bytes: meta.len(),
                     modified_at,
                     is_clip,
-                    match_id: manifest.as_ref().map(|m| m.match_id.clone()),
-                    champion: manifest.as_ref().map(|m| m.champion.clone()),
-                    kda: manifest.as_ref().map(|m| m.kda.clone()),
-                    result: manifest.as_ref().map(|m| m.result.clone()),
-                    duration_sec: manifest.as_ref().map(|m| m.duration_sec),
+                    match_id: manifest.as_ref().map(|m| m.match_id.clone()).filter(|s| !s.is_empty()),
+                    champion: manifest.as_ref().map(|m| m.champion.clone()).filter(|s| !s.is_empty()),
+                    kda: manifest.as_ref().map(|m| m.kda.clone()).filter(|s| !s.is_empty()),
+                    result: manifest.as_ref().map(|m| m.result.clone()).filter(|s| !s.is_empty()),
+                    duration_sec: manifest.as_ref().map(|m| m.duration_sec).filter(|&d| d > 0),
                     bookmarks: manifest.map(|m| m.bookmarks).unwrap_or_default(),
                 });
             }
@@ -1021,7 +1098,7 @@ async fn get_obs_files(
     }
     drop(entries);
     files.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
-    files.truncate(60);
+    files.truncate(80);
 
     (
         StatusCode::OK,
@@ -1049,7 +1126,7 @@ fn parse_range_header(range_header: &str, total_len: u64) -> Option<(u64, u64)> 
     if start >= total_len {
         return None;
     }
-    let requested_end = if end_str.is_empty() {
+    let requested_end = if start_str.is_empty() || end_str.is_empty() {
         total_len - 1
     } else {
         end_str.parse::<u64>().ok()?.min(total_len - 1)
@@ -1315,7 +1392,7 @@ async fn post_recent_matches(
             .into_response();
     };
 
-    let count = body.count.unwrap_or(5).clamp(1, 10);
+    let count = body.count.unwrap_or(20).clamp(1, 20);
     match state
         .worker
         .lookup_recent_matches(&game_name, &tag_line, count)

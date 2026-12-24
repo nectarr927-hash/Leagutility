@@ -172,24 +172,61 @@ impl RiotMatchWorker {
                             if this.obs.is_recording().await {
                                 let _ = this.obs.stop_recording().await;
                             }
+                            let recorded_output_path = this.obs.last_output_path().await;
+                            let (live_bookmarks, match_start_ms) = {
+                                let mut guard = this.inner.lock().await;
+                                (
+                                    std::mem::take(&mut guard.live_bookmarks),
+                                    guard.match_start_ms.take(),
+                                )
+                            };
+                            let approx_duration_sec = match_start_ms
+                                .map(|s| ((Utc::now().timestamp_millis() - s) / 1000).max(0))
+                                .unwrap_or(0);
 
                             if let Some(riot_id) = last_seen_id.clone() {
-                                let wait_secs = (POST_GAME_WAIT_MS / 1000).max(1);
-                                for remaining in (1..=wait_secs).rev() {
-                                    if !this.inner.lock().await.running {
-                                        break;
+                                let worker_bg = this.clone();
+                                tokio::spawn(async move {
+                                    let wait_secs = (POST_GAME_WAIT_MS / 1000).max(1);
+                                    for remaining in (1..=wait_secs).rev() {
+                                        if !worker_bg.inner.lock().await.running {
+                                            break;
+                                        }
+                                        {
+                                            let mut guard = worker_bg.inner.lock().await;
+                                            guard.state = WorkerState::WaitingPostGame;
+                                            guard.post_game_countdown_sec = Some(remaining);
+                                            guard.last_updated = Utc::now().to_rfc3339();
+                                        }
+                                        tokio::time::sleep(Duration::from_secs(1)).await;
                                     }
-                                    {
-                                        let mut guard = this.inner.lock().await;
-                                        guard.state = WorkerState::WaitingPostGame;
-                                        guard.post_game_countdown_sec = Some(remaining);
-                                        guard.last_updated = Utc::now().to_rfc3339();
-                                    }
-                                    tokio::time::sleep(Duration::from_secs(1)).await;
-                                }
 
-                                if this.inner.lock().await.running {
-                                    this.handle_match_finished(riot_id).await;
+                                    if worker_bg.inner.lock().await.running {
+                                        worker_bg
+                                            .handle_match_finished(
+                                                riot_id,
+                                                recorded_output_path,
+                                                live_bookmarks,
+                                                approx_duration_sec,
+                                            )
+                                            .await;
+                                    } else if let Some(path_str) = recorded_output_path {
+                                        if !live_bookmarks.is_empty() {
+                                            ObsBridge::write_bookmark_manifest(
+                                                std::path::Path::new(&path_str),
+                                                live_bookmarks,
+                                                approx_duration_sec,
+                                            );
+                                        }
+                                    }
+                                });
+                            } else if let Some(path_str) = recorded_output_path {
+                                if !live_bookmarks.is_empty() {
+                                    ObsBridge::write_bookmark_manifest(
+                                        std::path::Path::new(&path_str),
+                                        live_bookmarks,
+                                        approx_duration_sec,
+                                    );
                                 }
                             }
                         } else {
@@ -422,8 +459,17 @@ impl RiotMatchWorker {
 
         let outcome = async {
             let account = self.riot.get_account_by_riot_id(game_name, tag_line).await?;
-            let ids = self.riot.get_recent_match_ids(&account.puuid, 1).await?;
-            let match_id = &ids[0];
+            let ids = self
+                .riot
+                .get_recent_match_ids(&account.puuid, 1, &account.tag_line)
+                .await?;
+            let Some(match_id) = ids.first() else {
+                return Err(RiotApiError::new(
+                    "No recent matches found for this Riot ID.",
+                    404,
+                    "NO_MATCHES",
+                ));
+            };
             let (summary_res, timeline_res) = tokio::join!(
                 self.riot.get_match_summary(match_id),
                 self.riot.get_match_timeline(match_id),
@@ -473,7 +519,8 @@ impl RiotMatchWorker {
         let outcome = async {
             let account = self.riot.get_account_by_riot_id(game_name, tag_line).await?;
             let (ids_res, summoner_meta) = tokio::join!(
-                self.riot.get_recent_match_ids(&account.puuid, count),
+                self.riot
+                    .get_recent_match_ids(&account.puuid, count, &account.tag_line),
                 self.riot.get_summoner_profile_by_puuid(&account.puuid, &account.tag_line),
             );
             let match_ids = ids_res?;
@@ -544,29 +591,69 @@ impl RiotMatchWorker {
         Some(offset)
     }
 
-    async fn handle_match_finished(&self, riot_id: RiotIdParts) {
-        if self.inner.lock().await.fetch_in_flight {
-            return;
+    async fn handle_match_finished(
+        &self,
+        riot_id: RiotIdParts,
+        recorded_output_path: Option<String>,
+        bookmarks: Vec<u64>,
+        approx_duration_sec: i64,
+    ) {
+        let previous_match_id = self.inner.lock().await.last_match_id.clone();
+        let retry_delays_sec = [0u64, 10, 15, 20];
+        let mut matched: Option<ParsedRiotMatch> = None;
+
+        for (attempt, delay_sec) in retry_delays_sec.iter().enumerate() {
+            if *delay_sec > 0 {
+                tokio::time::sleep(Duration::from_secs(*delay_sec)).await;
+            }
+            if !self.inner.lock().await.running {
+                break;
+            }
+            // Wait briefly if a manual sync is currently in flight
+            if self.inner.lock().await.fetch_in_flight {
+                continue;
+            }
+
+            match self
+                .lookup_latest_match(&riot_id.game_name, &riot_id.tag_line)
+                .await
+            {
+                Ok(parsed) => {
+                    let is_stale = previous_match_id
+                        .as_deref()
+                        .is_some_and(|prev| prev == parsed.match_id);
+                    if !is_stale {
+                        matched = Some(parsed);
+                        break;
+                    }
+                    // On the final attempt, do not attach an older match to the new VOD.
+                    if attempt + 1 >= retry_delays_sec.len() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let retryable = matches!(
+                        err.code.as_str(),
+                        "NOT_FOUND" | "NO_MATCHES" | "TIMEOUT"
+                    ) || err.status >= 500
+                        || err.status == 429;
+                    if !retryable {
+                        break;
+                    }
+                }
+            }
         }
-        if let Ok(parsed) = self
-            .lookup_latest_match(&riot_id.game_name, &riot_id.tag_line)
-            .await
-        {
-            let bookmarks = {
+
+        if let Some(parsed) = matched {
+            {
                 let mut guard = self.inner.lock().await;
                 guard.last_match_id = Some(parsed.match_id.clone());
                 guard.latest_parsed_match = Some(parsed.clone());
-                guard.match_start_ms = None;
-                std::mem::take(&mut guard.live_bookmarks)
-            };
+            }
 
-            if let Some(video_path_str) = self.obs.last_output_path().await {
+            if let Some(video_path_str) = recorded_output_path {
                 let video_path = std::path::Path::new(&video_path_str);
-                ObsBridge::write_recording_manifest(
-                    video_path,
-                    &parsed,
-                    bookmarks,
-                );
+                ObsBridge::write_recording_manifest(video_path, &parsed, bookmarks);
                 if self.obs.is_auto_clip_kills_enabled().await && video_path.is_file() {
                     if let Some(parent_dir) = video_path.parent() {
                         let src = video_path.to_path_buf();
@@ -584,6 +671,14 @@ impl RiotMatchWorker {
                         });
                     }
                 }
+            }
+        } else if let Some(video_path_str) = recorded_output_path {
+            if !bookmarks.is_empty() {
+                ObsBridge::write_bookmark_manifest(
+                    std::path::Path::new(&video_path_str),
+                    bookmarks,
+                    approx_duration_sec,
+                );
             }
         }
     }

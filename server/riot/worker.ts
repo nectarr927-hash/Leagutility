@@ -26,8 +26,8 @@ export async function fetchLatestParsedMatch(
   // Step 2a: Resolve Riot ID -> PUUID (ACCOUNT-V1)
   const account = await getAccountByRiotId(gameName, tagLine);
 
-  // Step 2b: Resolve latest matchId (MATCH-V5)
-  const matchId = await getLatestMatchId(account.puuid);
+  // Step 2b: Resolve latest matchId (MATCH-V5) on the player's regional cluster
+  const matchId = await getLatestMatchId(account.puuid, account.tagLine);
 
   // Step 2c: Fetch match summary & timeline in parallel (with 3s retry-once on 404/5xx)
   const [summary, timeline] = await Promise.all([
@@ -42,12 +42,12 @@ export async function fetchLatestParsedMatch(
 export async function fetchRecentParsedMatches(
   gameName: string,
   tagLine: string,
-  count = 5
+  count = 20
 ): Promise<{ matches: ParsedRiotMatch[]; profile: RiotSummonerProfile | null }> {
   const account = await getAccountByRiotId(gameName, tagLine);
 
   const [matchIds, summonerMeta] = await Promise.all([
-    getRecentMatchIds(account.puuid, count),
+    getRecentMatchIds(account.puuid, count, account.tagLine),
     getSummonerProfileByPuuid(account.puuid, account.tagLine),
   ]);
 
@@ -206,7 +206,7 @@ export class RiotMatchWorker {
   public async lookupRecentMatches(
     gameName: string,
     tagLine: string,
-    count = 5
+    count = 20
   ): Promise<{ matches: ParsedRiotMatch[]; profile: RiotSummonerProfile | null }> {
     this.fetchInFlight = true;
     this.state = 'FETCHING';

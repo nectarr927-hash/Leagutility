@@ -13,10 +13,13 @@ fn queue_labels(queue_id: i64) -> (&'static str, &'static str) {
     match queue_id {
         420 => ("Ranked Solo/Duo", "Ranked Solo"),
         440 => ("Ranked Flex", "Ranked Flex"),
-        400 => ("Normal Draft", "Ranked Solo"),
-        430 => ("Normal Blind", "Ranked Solo"),
-        450 => ("ARAM", "Ranked Flex"),
-        _ => ("Ranked Solo/Duo", "Ranked Solo"),
+        400 => ("Normal Draft", "Normal Draft"),
+        430 => ("Normal Blind", "Normal Blind"),
+        490 => ("Quickplay", "Quickplay"),
+        480 => ("Swiftplay", "Swiftplay"),
+        450 => ("ARAM", "ARAM"),
+        700 => ("Clash", "Clash"),
+        _ => ("Custom / Other", "Other"),
     }
 }
 
@@ -276,16 +279,20 @@ pub fn parse_riot_match_data(
 
     let (queue_label, queue_short) = queue_labels(summary.info.queue_id);
     let pos_raw = position_of(player);
-    let team_position = if pos_raw.is_empty() {
-        "BOTTOM".to_string()
+    let team_position = if pos_raw.is_empty() || pos_raw == "INVALID" {
+        "UNKNOWN".to_string()
     } else {
         pos_raw
     };
-    let role_label = if team_position == "MIDDLE" {
-        "Mid".to_string()
-    } else {
-        "Bot".to_string()
-    };
+    let role_label = match team_position.as_str() {
+        "TOP" => "Top",
+        "JUNGLE" => "Jungle",
+        "MIDDLE" => "Mid",
+        "BOTTOM" => "Bot",
+        "UTILITY" => "Support",
+        _ => "Fill",
+    }
+    .to_string();
 
     let item_ids: Vec<i64> = [
         player.item0,

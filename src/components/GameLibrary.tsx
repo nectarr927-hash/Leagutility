@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FolderOpen,
   Link2,
@@ -64,7 +64,7 @@ export function GameLibrary({
   summonerProfile,
   lookupLoading,
   obsDir: _obsDir,
-  hotkeyRecord: _hotkeyRecord = 'F8',
+  hotkeyRecord = 'F8',
   onSyncAccount,
   onOpenSettings,
   onToggleRecording,
@@ -79,6 +79,9 @@ export function GameLibrary({
   const ddVersion = useDDragonVersion();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [iconFailed, setIconFailed] = useState(false);
+  useEffect(() => {
+    setIconFailed(false);
+  }, [summonerProfile?.profileIconId]);
   const [searchQuery, setSearchQuery] = useState('');
   const [queueFilter, setQueueFilter] = useState('All Queues');
   const [roleFilter, setRoleFilter] = useState('All Roles');
@@ -447,14 +450,14 @@ export function GameLibrary({
           </div>
 
           {matches.length === 0 ? (
-            <div className="rounded-lg bg-surface-container-lowest border border-outline-variant p-12 flex flex-col items-center justify-center text-center gap-3">
+            <div className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-12 flex flex-col items-center justify-center text-center gap-3">
               <p className="font-headline text-[16px] font-semibold text-on-surface">
                 No matches synced yet
               </p>
               <p className="text-[13px] text-on-surface-variant max-w-md">
                 {isLinked
-                  ? 'Click Sync in the header to pull your recent games with CS timelines, or press F8 to record locally.'
-                  : 'Link your Riot account once in Settings to sync your summoner icon and recent games, or press F8 to record locally.'}
+                  ? `Click Sync in the header to pull your recent games with CS timelines, or press ${hotkeyRecord} to record locally.`
+                  : `Link your Riot account once in Settings to sync your summoner icon and recent games, or press ${hotkeyRecord} to record locally.`}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
                 {isLinked ? (
@@ -483,12 +486,12 @@ export function GameLibrary({
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary transition-colors text-[13px] font-semibold cursor-pointer"
                 >
                   <Video className="w-4 h-4" aria-hidden="true" />
-                  <span>{isRecording ? 'Stop Recording' : 'Record Screen (F8)'}</span>
+                  <span>{isRecording ? 'Stop Recording' : `Record Screen (${hotkeyRecord})`}</span>
                 </button>
               </div>
             </div>
           ) : filteredMatches.length === 0 ? (
-            <div className="rounded-lg bg-surface-container-lowest border border-outline-variant p-10 flex flex-col items-center justify-center text-center gap-3">
+            <div className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-10 flex flex-col items-center justify-center text-center gap-3">
               <p className="font-headline text-[15px] font-semibold text-on-surface">
                 No matches match your filters
               </p>
@@ -521,7 +524,7 @@ export function GameLibrary({
                         onOpenReplay(match.id);
                       }
                     }}
-                    className="rounded-lg bg-surface-container-lowest border border-outline-variant transition-colors duration-150 hover:bg-surface-container-low hover:border-outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer group"
+                    className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 transition-colors duration-150 hover:bg-surface-container-low hover:border-outline/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer group"
                   >
                     <div className="flex items-center gap-4 min-w-0 flex-1 flex-wrap sm:flex-nowrap">
                       {/* Col 1: WIN/LOSS + Duration + Queue + Time · Patch */}
@@ -560,7 +563,7 @@ export function GameLibrary({
                       <div className="flex items-center gap-2.5 w-36 shrink-0 min-w-0">
                         <ChampionIcon
                           championName={match.champion}
-                          className="w-10 h-10 border border-outline-variant shrink-0"
+                          className="w-10 h-10 border border-outline-variant/45 shrink-0"
                           roundedClass="rounded-md"
                         />
                         <div className="flex flex-col min-w-0">
@@ -628,7 +631,7 @@ export function GameLibrary({
                         <div className="flex items-center gap-2 min-w-0">
                           <ChampionIcon
                             championName={match.opponent}
-                            className="w-8 h-8 border border-outline-variant shrink-0"
+                            className="w-8 h-8 border border-outline-variant/45 shrink-0"
                             roundedClass="rounded-md"
                           />
                           <div className="hidden xl:flex flex-col min-w-0">

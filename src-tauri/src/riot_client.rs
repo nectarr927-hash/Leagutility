@@ -9,7 +9,6 @@ use serde::de::DeserializeOwned;
 use crate::models::RankedQueueSnapshot;
 
 pub const RIOT_ROUTING_HOST: &str = "americas.api.riotgames.com";
-const RIOT_BASE_URL: &str = "https://americas.api.riotgames.com";
 const RETRY_DELAY_MS: u64 = 3000;
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 
@@ -297,9 +296,14 @@ impl RiotApiClient {
         out
     }
 
-    async fn fetch_json<T: DeserializeOwned>(&self, path: &str, retry_on_not_indexed: bool) -> Result<T, RiotApiError> {
+    async fn fetch_json<T: DeserializeOwned>(
+        &self,
+        routing_host: &str,
+        path: &str,
+        retry_on_not_indexed: bool,
+    ) -> Result<T, RiotApiError> {
         let api_key = self.require_api_key()?;
-        let url = format!("{RIOT_BASE_URL}{path}");
+        let url = format!("https://{routing_host}{path}");
 
         let mut res = self.send_get(&url, &api_key).await?;
         let status = res.status().as_u16();
@@ -317,7 +321,7 @@ impl RiotApiClient {
                     "UNAUTHORIZED",
                 ),
                 404 => RiotApiError::new(
-                    "No matching Riot account or match was found on the Americas cluster.",
+                    format!("No matching Riot account or match was found on {routing_host}."),
                     404,
                     "NOT_FOUND",
                 ),
@@ -367,15 +371,51 @@ impl RiotApiClient {
             })
     }
 
-    fn resolve_platform(tag_line: &str) -> Option<&'static str> {
+    fn resolve_platform(tag_line: &str) -> &'static str {
         match tag_line.trim().to_ascii_uppercase().as_str() {
-            "NA1" | "NA" => Some("na1"),
-            "BR1" | "BR" => Some("br1"),
-            "LA1" | "LAN" => Some("la1"),
-            "LA2" | "LAS" => Some("la2"),
-            "OC1" | "OCE" => Some("oc1"),
-            _ => Some("na1"),
+            "NA1" | "NA" => "na1",
+            "BR1" | "BR" => "br1",
+            "LA1" | "LAN" => "la1",
+            "LA2" | "LAS" => "la2",
+            "EUW1" | "EUW" => "euw1",
+            "EUN1" | "EUNE" => "eun1",
+            "TR1" | "TR" => "tr1",
+            "RU" => "ru",
+            "ME1" => "me1",
+            "KR" => "kr",
+            "JP1" | "JP" => "jp1",
+            "OC1" | "OCE" => "oc1",
+            "PH2" | "PH" => "ph2",
+            "SG2" | "SG" => "sg2",
+            "TH2" | "TH" => "th2",
+            "TW2" | "TW" => "tw2",
+            "VN2" | "VN" => "vn2",
+            _ => "na1",
         }
+    }
+
+    fn resolve_account_routing_host(tag_line: &str) -> &'static str {
+        match Self::resolve_platform(tag_line) {
+            "euw1" | "eun1" | "tr1" | "ru" | "me1" => "europe.api.riotgames.com",
+            "kr" | "jp1" | "oc1" | "ph2" | "sg2" | "th2" | "tw2" | "vn2" => {
+                "asia.api.riotgames.com"
+            }
+            _ => "americas.api.riotgames.com",
+        }
+    }
+
+    fn resolve_match_routing_host_by_platform(platform: &str) -> &'static str {
+        match platform.trim().to_ascii_lowercase().as_str() {
+            "euw1" | "eun1" | "tr1" | "ru" | "me1" => "europe.api.riotgames.com",
+            "kr" | "jp1" => "asia.api.riotgames.com",
+            "oc1" | "ph2" | "sg2" | "th2" | "tw2" | "vn2" => "sea.api.riotgames.com",
+            _ => "americas.api.riotgames.com",
+        }
+    }
+
+    fn resolve_match_routing_host_by_match_id(match_id: &str) -> &'static str {
+        let prefix = match_id.trim().split('_').next().unwrap_or("na1");
+        Self::resolve_match_routing_host_by_platform(prefix)
     }
 
     pub async fn get_account_by_riot_id(
@@ -384,15 +424,21 @@ impl RiotApiClient {
         tag_line_raw: &str,
     ) -> Result<RiotAccountResponse, RiotApiError> {
         let (game_name, tag_line) = Self::validate_riot_id(game_name_raw, tag_line_raw)?;
+        let routing_host = Self::resolve_account_routing_host(&tag_line);
         let path = format!(
             "/riot/account/v1/accounts/by-riot-id/{}/{}",
             Self::encode_path_segment(&game_name),
             Self::encode_path_segment(&tag_line)
         );
-        self.fetch_json(&path, false).await
+        self.fetch_json(routing_host, &path, false).await
     }
 
-    pub async fn get_recent_match_ids(&self, puuid: &str, count: i64) -> Result<Vec<String>, RiotApiError> {
+    pub async fn get_recent_match_ids(
+        &self,
+        puuid: &str,
+        count: i64,
+        tag_line: &str,
+    ) -> Result<Vec<String>, RiotApiError> {
         let clean = puuid.trim();
         if clean.is_empty() || clean.len() > 128 {
             return Err(RiotApiError::new(
@@ -401,15 +447,16 @@ impl RiotApiClient {
                 "INVALID_PUUID",
             ));
         }
-        let safe_count = count.clamp(1, 10);
+        let safe_count = count.clamp(1, 20);
+        let routing_host = Self::resolve_match_routing_host_by_platform(Self::resolve_platform(tag_line));
         let path = format!(
             "/lol/match/v5/matches/by-puuid/{}/ids?start=0&count={safe_count}",
             Self::encode_path_segment(clean)
         );
-        let ids: Vec<String> = self.fetch_json(&path, true).await?;
+        let ids: Vec<String> = self.fetch_json(routing_host, &path, true).await?;
         if ids.is_empty() {
             return Err(RiotApiError::new(
-                "No recent matches found for this Riot ID on the Americas cluster.",
+                format!("No recent matches found for this Riot ID on {routing_host}."),
                 404,
                 "NO_MATCHES",
             ));
@@ -419,39 +466,28 @@ impl RiotApiClient {
 
     pub async fn get_match_summary(&self, match_id: &str) -> Result<RiotMatchSummaryResponse, RiotApiError> {
         let valid = Self::validate_match_id(match_id)?;
+        let routing_host = Self::resolve_match_routing_host_by_match_id(&valid);
         let path = format!("/lol/match/v5/matches/{}", Self::encode_path_segment(&valid));
-        self.fetch_json(&path, true).await
+        self.fetch_json(routing_host, &path, true).await
     }
 
     pub async fn get_match_timeline(&self, match_id: &str) -> Result<RiotMatchTimelineResponse, RiotApiError> {
         let valid = Self::validate_match_id(match_id)?;
+        let routing_host = Self::resolve_match_routing_host_by_match_id(&valid);
         let path = format!("/lol/match/v5/matches/{}/timeline", Self::encode_path_segment(&valid));
-        self.fetch_json(&path, true).await
+        self.fetch_json(routing_host, &path, true).await
     }
 
-    async fn get_league_entries_by_summoner_id(
+    async fn fetch_league_entries(
         &self,
-        platform: &str,
-        summoner_id: &str,
+        url: &str,
         api_key: &str,
-    ) -> (Option<RankedQueueSnapshot>, Option<RankedQueueSnapshot>) {
-        let clean_id = summoner_id.trim();
-        if clean_id.is_empty() {
-            return (None, None);
-        }
-        let url = format!(
-            "https://{platform}.api.riotgames.com/lol/league/v4/entries/by-summoner/{}",
-            Self::encode_path_segment(clean_id)
-        );
-        let Ok(res) = self.send_get(&url, api_key).await else {
-            return (None, None);
-        };
+    ) -> Option<(Option<RankedQueueSnapshot>, Option<RankedQueueSnapshot>)> {
+        let res = self.send_get(url, api_key).await.ok()?;
         if !res.status().is_success() {
-            return (None, None);
+            return None;
         }
-        let Ok(entries) = res.json::<Vec<RiotLeagueEntryResponse>>().await else {
-            return (None, None);
-        };
+        let entries = res.json::<Vec<RiotLeagueEntryResponse>>().await.ok()?;
 
         let mut solo = None;
         let mut flex = None;
@@ -470,7 +506,33 @@ impl RiotApiClient {
                 flex = Some(snap);
             }
         }
-        (solo, flex)
+        Some((solo, flex))
+    }
+
+    async fn get_league_entries_by_puuid_or_summoner(
+        &self,
+        platform: &str,
+        puuid: &str,
+        summoner_id: Option<&str>,
+        api_key: &str,
+    ) -> (Option<RankedQueueSnapshot>, Option<RankedQueueSnapshot>) {
+        let puuid_url = format!(
+            "https://{platform}.api.riotgames.com/lol/league/v4/entries/by-puuid/{}",
+            Self::encode_path_segment(puuid.trim())
+        );
+        if let Some(entries) = self.fetch_league_entries(&puuid_url, api_key).await {
+            return entries;
+        }
+        if let Some(id) = summoner_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let id_url = format!(
+                "https://{platform}.api.riotgames.com/lol/league/v4/entries/by-summoner/{}",
+                Self::encode_path_segment(id)
+            );
+            if let Some(entries) = self.fetch_league_entries(&id_url, api_key).await {
+                return entries;
+            }
+        }
+        (None, None)
     }
 
     pub async fn get_summoner_profile_by_puuid(&self, puuid: &str, tag_line: &str) -> Option<SummonerMeta> {
@@ -478,7 +540,7 @@ impl RiotApiClient {
         if clean.is_empty() || clean.len() > 128 {
             return None;
         }
-        let platform = Self::resolve_platform(tag_line)?;
+        let platform = Self::resolve_platform(tag_line);
         let api_key = self.read_api_key()?;
         let url = format!(
             "https://{platform}.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/{}",
@@ -489,12 +551,9 @@ impl RiotApiClient {
             return None;
         }
         let data = res.json::<RiotSummonerV4Response>().await.ok()?;
-        let (ranked_solo, ranked_flex) = match data.id.as_deref() {
-            Some(id) if !id.trim().is_empty() => {
-                self.get_league_entries_by_summoner_id(platform, id, &api_key).await
-            }
-            _ => (None, None),
-        };
+        let (ranked_solo, ranked_flex) = self
+            .get_league_entries_by_puuid_or_summoner(platform, clean, data.id.as_deref(), &api_key)
+            .await;
         Some(SummonerMeta {
             profile_icon_id: data.profile_icon_id,
             summoner_level: data.summoner_level,

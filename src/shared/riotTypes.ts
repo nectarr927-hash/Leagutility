@@ -60,7 +60,7 @@ export interface ParsedRiotMatch {
   matchId: string;
   queueId: number;
   queueLabel: string;
-  queueShort: 'Ranked Solo' | 'Ranked Flex';
+  queueShort: string;
   gameDurationSec: number;
   gameDurationLabel: string;
   gameEndTimestamp: number;
@@ -71,7 +71,7 @@ export interface ParsedRiotMatch {
   participantId: number;
   opponentParticipantId: number | null;
   teamPosition: string;
-  roleLabel: 'Bot' | 'Mid';
+  roleLabel: 'Top' | 'Jungle' | 'Mid' | 'Bot' | 'Support' | 'Fill';
   championName: string;
   opponentChampionName: string;
   opponentKda: string;

@@ -1,5 +1,4 @@
 export const RIOT_ROUTING_HOST = 'americas.api.riotgames.com';
-const RIOT_BASE_URL = `https://${RIOT_ROUTING_HOST}`;
 const RETRY_DELAY_MS = 3000;
 const CLOUD_TIMEOUT_MS = 10_000;
 
@@ -154,9 +153,13 @@ export function validateMatchId(matchId: string): string {
   return clean;
 }
 
-async function riotFetchJson<T>(path: string, retryOnNotIndexed = false): Promise<T> {
+async function riotFetchJson<T>(
+  routingHost: string,
+  path: string,
+  retryOnNotIndexed = false
+): Promise<T> {
   const apiKey = getApiKey();
-  const url = `${RIOT_BASE_URL}${path}`;
+  const url = `https://${routingHost}${path}`;
 
   const doRequest = async (): Promise<Response> => {
     const controller = new AbortController();
@@ -205,7 +208,7 @@ async function riotFetchJson<T>(path: string, retryOnNotIndexed = false): Promis
     }
     if (res.status === 404) {
       throw new RiotApiError(
-        'No matching Riot account or match was found on the Americas cluster.',
+        `No matching Riot account or match was found on ${routingHost}.`,
         404,
         'NOT_FOUND'
       );
@@ -236,11 +239,92 @@ const PLATFORM_BY_TAG: Record<string, string> = {
   LAN: 'la1',
   LA2: 'la2',
   LAS: 'la2',
+  EUW1: 'euw1',
+  EUW: 'euw1',
+  EUN1: 'eun1',
+  EUNE: 'eun1',
+  TR1: 'tr1',
+  TR: 'tr1',
+  RU: 'ru',
+  ME1: 'me1',
+  KR: 'kr',
+  JP1: 'jp1',
+  JP: 'jp1',
   OC1: 'oc1',
   OCE: 'oc1',
+  PH2: 'ph2',
+  PH: 'ph2',
+  SG2: 'sg2',
+  SG: 'sg2',
+  TH2: 'th2',
+  TH: 'th2',
+  TW2: 'tw2',
+  TW: 'tw2',
+  VN2: 'vn2',
+  VN: 'vn2',
 };
 
-const ALLOWED_PLATFORM_HOSTS = new Set(['na1', 'br1', 'la1', 'la2', 'oc1']);
+const ALLOWED_PLATFORM_HOSTS = new Set(Object.values(PLATFORM_BY_TAG));
+
+export function resolvePlatformByTag(tagLine: string): string {
+  const upperTag = tagLine.trim().toUpperCase();
+  return PLATFORM_BY_TAG[upperTag] ?? 'na1';
+}
+
+export function resolveAccountRoutingHost(tagLine: string): string {
+  const platform = resolvePlatformByTag(tagLine);
+  switch (platform) {
+    case 'euw1':
+    case 'eun1':
+    case 'tr1':
+    case 'ru':
+    case 'me1':
+      return 'europe.api.riotgames.com';
+    case 'kr':
+    case 'jp1':
+    case 'oc1':
+    case 'ph2':
+    case 'sg2':
+    case 'th2':
+    case 'tw2':
+    case 'vn2':
+      return 'asia.api.riotgames.com';
+    default:
+      return 'americas.api.riotgames.com';
+  }
+}
+
+export function resolveMatchRoutingHostByPlatform(platform: string): string {
+  switch (platform.toLowerCase()) {
+    case 'euw1':
+    case 'eun1':
+    case 'tr1':
+    case 'ru':
+    case 'me1':
+      return 'europe.api.riotgames.com';
+    case 'kr':
+    case 'jp1':
+      return 'asia.api.riotgames.com';
+    case 'oc1':
+    case 'ph2':
+    case 'sg2':
+    case 'th2':
+    case 'tw2':
+    case 'vn2':
+      return 'sea.api.riotgames.com';
+    default:
+      return 'americas.api.riotgames.com';
+  }
+}
+
+export function resolveMatchRoutingHostByTag(tagLine: string): string {
+  return resolveMatchRoutingHostByPlatform(resolvePlatformByTag(tagLine));
+}
+
+export function resolveMatchRoutingHostByMatchId(matchId: string): string {
+  const prefix = matchId.trim().split('_')[0]?.toLowerCase() ?? 'na1';
+  return resolveMatchRoutingHostByPlatform(prefix);
+}
 
 export interface RiotSummonerV4Response {
   id?: string;
@@ -267,15 +351,10 @@ export interface RankedQueueMeta {
   losses: number;
 }
 
-async function getLeagueEntriesBySummonerId(
-  platform: string,
-  summonerId: string,
+async function fetchLeagueEntries(
+  url: string,
   apiKey: string
-): Promise<{ rankedSolo: RankedQueueMeta | null; rankedFlex: RankedQueueMeta | null }> {
-  if (!ALLOWED_PLATFORM_HOSTS.has(platform) || !summonerId.trim()) {
-    return { rankedSolo: null, rankedFlex: null };
-  }
-  const url = `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-summoner/${encodeURIComponent(summonerId.trim())}`;
+): Promise<{ rankedSolo: RankedQueueMeta | null; rankedFlex: RankedQueueMeta | null } | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CLOUD_TIMEOUT_MS);
   try {
@@ -287,9 +366,9 @@ async function getLeagueEntriesBySummonerId(
         Accept: 'application/json',
       },
     });
-    if (!res.ok) return { rankedSolo: null, rankedFlex: null };
+    if (!res.ok) return null;
     const entries = (await res.json()) as RiotLeagueEntryResponse[];
-    if (!Array.isArray(entries)) return { rankedSolo: null, rankedFlex: null };
+    if (!Array.isArray(entries)) return null;
 
     const soloRaw = entries.find((e) => e.queueType === 'RANKED_SOLO_5x5');
     const flexRaw = entries.find((e) => e.queueType === 'RANKED_FLEX_SR');
@@ -314,10 +393,35 @@ async function getLeagueEntriesBySummonerId(
       rankedFlex: toMeta(flexRaw, 'RANKED_FLEX_SR'),
     };
   } catch {
-    return { rankedSolo: null, rankedFlex: null };
+    return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function getLeagueEntriesByPuuidOrSummoner(
+  platform: string,
+  puuid: string,
+  summonerId: string | undefined,
+  apiKey: string
+): Promise<{ rankedSolo: RankedQueueMeta | null; rankedFlex: RankedQueueMeta | null }> {
+  if (!ALLOWED_PLATFORM_HOSTS.has(platform)) {
+    return { rankedSolo: null, rankedFlex: null };
+  }
+  const byPuuid = await fetchLeagueEntries(
+    `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-puuid/${encodeURIComponent(puuid.trim())}`,
+    apiKey
+  );
+  if (byPuuid) return byPuuid;
+
+  if (summonerId && summonerId.trim()) {
+    const bySummoner = await fetchLeagueEntries(
+      `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-summoner/${encodeURIComponent(summonerId.trim())}`,
+      apiKey
+    );
+    if (bySummoner) return bySummoner;
+  }
+  return { rankedSolo: null, rankedFlex: null };
 }
 
 export async function getSummonerProfileByPuuid(
@@ -333,8 +437,7 @@ export async function getSummonerProfileByPuuid(
   const cleanPuuid = puuid.trim();
   if (!cleanPuuid || cleanPuuid.length > 128) return null;
 
-  const upperTag = tagLine.trim().toUpperCase();
-  const platform = PLATFORM_BY_TAG[upperTag] ?? 'na1';
+  const platform = resolvePlatformByTag(tagLine);
   if (!ALLOWED_PLATFORM_HOSTS.has(platform)) return null;
 
   const apiKey = getApiKey();
@@ -357,10 +460,12 @@ export async function getSummonerProfileByPuuid(
       return null;
     }
 
-    const ranked =
-      typeof data.id === 'string' && data.id.trim()
-        ? await getLeagueEntriesBySummonerId(platform, data.id, apiKey)
-        : { rankedSolo: null, rankedFlex: null };
+    const ranked = await getLeagueEntriesByPuuidOrSummoner(
+      platform,
+      cleanPuuid,
+      data.id,
+      apiKey
+    );
 
     return {
       profileIconId: data.profileIconId,
@@ -381,21 +486,27 @@ export async function getAccountByRiotId(
   tagLineRaw: string
 ): Promise<RiotAccountResponse> {
   const { gameName, tagLine } = validateRiotIdInput(gameNameRaw, tagLineRaw);
+  const routingHost = resolveAccountRoutingHost(tagLine);
   const path = `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`;
-  return riotFetchJson<RiotAccountResponse>(path, false);
+  return riotFetchJson<RiotAccountResponse>(routingHost, path, false);
 }
 
-export async function getRecentMatchIds(puuid: string, count = 5): Promise<string[]> {
+export async function getRecentMatchIds(
+  puuid: string,
+  count = 20,
+  tagLine = 'NA1'
+): Promise<string[]> {
   const cleanPuuid = puuid.trim();
   if (!cleanPuuid || cleanPuuid.length > 128) {
     throw new RiotApiError('Invalid player PUUID received from Riot API.', 502, 'INVALID_PUUID');
   }
-  const safeCount = Math.min(10, Math.max(1, Math.floor(count || 5)));
+  const safeCount = Math.min(20, Math.max(1, Math.floor(count || 20)));
+  const routingHost = resolveMatchRoutingHostByTag(tagLine);
   const path = `/lol/match/v5/matches/by-puuid/${encodeURIComponent(cleanPuuid)}/ids?start=0&count=${safeCount}`;
-  const ids = await riotFetchJson<string[]>(path, true);
+  const ids = await riotFetchJson<string[]>(routingHost, path, true);
   if (!Array.isArray(ids) || ids.length === 0) {
     throw new RiotApiError(
-      'No recent matches found for this Riot ID on the Americas cluster.',
+      `No recent matches found for this Riot ID on ${routingHost}.`,
       404,
       'NO_MATCHES'
     );
@@ -403,19 +514,26 @@ export async function getRecentMatchIds(puuid: string, count = 5): Promise<strin
   return ids.map((id) => validateMatchId(id));
 }
 
-export async function getLatestMatchId(puuid: string): Promise<string> {
-  const ids = await getRecentMatchIds(puuid, 1);
+export async function getLatestMatchId(puuid: string, tagLine = 'NA1'): Promise<string> {
+  const ids = await getRecentMatchIds(puuid, 1, tagLine);
   return ids[0];
 }
 
 export async function getMatchSummary(matchId: string): Promise<RiotMatchSummaryResponse> {
   const validId = validateMatchId(matchId);
-  return riotFetchJson<RiotMatchSummaryResponse>(`/lol/match/v5/matches/${encodeURIComponent(validId)}`, true);
+  const routingHost = resolveMatchRoutingHostByMatchId(validId);
+  return riotFetchJson<RiotMatchSummaryResponse>(
+    routingHost,
+    `/lol/match/v5/matches/${encodeURIComponent(validId)}`,
+    true
+  );
 }
 
 export async function getMatchTimeline(matchId: string): Promise<RiotMatchTimelineResponse> {
   const validId = validateMatchId(matchId);
+  const routingHost = resolveMatchRoutingHostByMatchId(validId);
   return riotFetchJson<RiotMatchTimelineResponse>(
+    routingHost,
     `/lol/match/v5/matches/${encodeURIComponent(validId)}/timeline`,
     true
   );

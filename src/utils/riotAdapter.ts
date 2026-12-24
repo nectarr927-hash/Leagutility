@@ -63,6 +63,55 @@ function formatRiotId(gameName?: string, tagLine?: string): string {
   return tag ? `${name}#${tag}` : name;
 }
 
+function formatTimeAgo(timestampMs?: number): string {
+  if (!timestampMs || !Number.isFinite(timestampMs)) return 'Synced';
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  const diffMonths = Math.floor(diffDays / 30);
+  return `${diffMonths}mo ago`;
+}
+
+function buildRadarPoints(parsed: ParsedRiotMatch): string {
+  const mins = Math.max(1, parsed.gameDurationSec / 60);
+  const dpm = parsed.damageDealt / mins;
+  const gpm = parsed.goldEarned / mins;
+  const deathsPerMin = parsed.deaths / mins;
+  const clampNorm = (val: number) => Math.min(1, Math.max(0.18, val));
+
+  // Axes aligned with MatchReplay outer hexagon centered at (105, 76):
+  // Damage (top), Survive (top-right), Gold (bottom-right), Vision (bottom-left), CS (top-left)
+  const scores = [
+    clampNorm(dpm / 900),
+    clampNorm(1 - deathsPerMin / 0.45),
+    clampNorm(gpm / 500),
+    clampNorm(parsed.visionScore / (mins * 1.4)),
+    clampNorm(parsed.csPerMin / 8.5),
+  ];
+  const vertices: ReadonlyArray<readonly [number, number]> = [
+    [105, 20],
+    [162, 56],
+    [140, 122],
+    [70, 122],
+    [48, 56],
+  ];
+  const cx = 105;
+  const cy = 76;
+  return vertices
+    .map(([vx, vy], i) => {
+      const t = scores[i];
+      const px = Math.round(cx + (vx - cx) * t);
+      const py = Math.round(cy + (vy - cy) * t);
+      return `${px},${py}`;
+    })
+    .join(' ');
+}
+
 export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
   const toEntry = (p: ParsedRiotMatch['participants'][number]): ScoreboardEntry => ({
     champion: p.isPlayer ? `${p.championName} (You)` : p.championName,
@@ -98,12 +147,12 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
 
   return {
     id: parsed.matchId,
-    queue: parsed.queueLabel === 'Ranked Flex' ? 'Ranked Flex' : 'Ranked Solo/Duo',
+    queue: parsed.queueLabel,
     queueShort: parsed.queueShort,
-    queueKey: parsed.queueShort === 'Ranked Flex' ? 'flex' : 'solo',
+    queueKey: parsed.queueId === 440 ? 'flex' : parsed.queueId === 420 ? 'solo' : 'other',
     role: parsed.roleLabel,
     result: parsed.result,
-    timeAgo: 'Just fetched',
+    timeAgo: formatTimeAgo(parsed.gameEndTimestamp),
     recordedDate: dateLabel,
     gameEndTimestamp: parsed.gameEndTimestamp,
     patch: parsed.patch,
@@ -112,7 +161,7 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
     champion: parsed.championName,
     championIconKey: pickIconForChamp(parsed.championName),
     summoner: `${parsed.gameName}#${parsed.tagLine}`,
-    rank: 'Riot Live',
+    rank: parsed.queueShort,
     kills: parsed.kills,
     deaths: parsed.deaths,
     assists: parsed.assists,
@@ -163,7 +212,7 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
               label: ev.label,
             };
           })
-        : parsed.timelineCsComparison.map((pt, idx) => ({
+        : parsed.timelineCsComparison.map((pt) => ({
             id: `${parsed.matchId}-cs-${pt.minute}`,
             time: `${String(pt.minute).padStart(2, '0')}:00`,
             seconds: pt.minute * 60,
@@ -171,7 +220,7 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
               95,
               Math.max(5, Math.round((pt.minute / Math.max(1, parsed.gameDurationSec / 60)) * 100))
             ),
-            category: idx % 2 === 0 ? 'kills' : 'dragon',
+            category: 'bookmark' as const,
             shortLabel: `${String(pt.minute).padStart(2, '0')}:00 CS`,
             label: `${pt.minute}m CS: ${pt.playerCs} vs ${pt.opponentCs} (${pt.diff >= 0 ? '+' : ''}${pt.diff})`,
           })),
@@ -189,7 +238,7 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
       name: parsed.itemNames[i] ?? `Item #${itemId}`,
       itemId,
     })),
-    radarPoints: '100,26 142,60 126,110 78,104 54,58',
+    radarPoints: buildRadarPoints(parsed),
     graphs: {
       gold: buildGraphSeries(
         parsed.goldSeries,

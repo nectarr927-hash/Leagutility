@@ -50,6 +50,17 @@
     inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
     inset 0 12px 20px -10px rgba(196, 181, 253, 0.14);
   --snow-flake-rgb: 226, 232, 240;
+  --studio-panel-shadow:
+    0 16px 40px -10px rgba(0, 0, 0, 0.72),
+    0 4px 14px -2px rgba(0, 0, 0, 0.45),
+    -8px 0 26px -10px rgba(0, 0, 0, 0.65);
+
+  --color-accent-emerald: #6ee7b7;
+  --color-accent-sky: #7dd3fc;
+  --color-accent-amber: #fcd34d;
+  --color-accent-violet: #c4b5fd;
+  --color-delta-up: #34d399;
+  --color-delta-down: #fb7185;
 }
 
 [data-theme="hextech"] {
@@ -95,6 +106,17 @@
   --color-discord: #5865f2;
   --color-on-discord: #ffffff;
   --snow-flake-rgb: 210, 224, 240;
+  --studio-panel-shadow:
+    0 16px 40px -10px rgba(0, 0, 0, 0.72),
+    0 4px 14px -2px rgba(0, 0, 0, 0.45),
+    -8px 0 26px -10px rgba(0, 0, 0, 0.65);
+
+  --color-accent-emerald: #6ee7b7;
+  --color-accent-sky: #7dd3fc;
+  --color-accent-amber: #fcd34d;
+  --color-accent-violet: #c4b5fd;
+  --color-delta-up: #34d399;
+  --color-delta-down: #fb7185;
 }
 
 [data-theme="void"] {
@@ -140,6 +162,17 @@
   --color-discord: #5865f2;
   --color-on-discord: #ffffff;
   --snow-flake-rgb: 239, 236, 230;
+  --studio-panel-shadow:
+    0 16px 40px -10px rgba(0, 0, 0, 0.72),
+    0 4px 14px -2px rgba(0, 0, 0, 0.45),
+    -8px 0 26px -10px rgba(0, 0, 0, 0.65);
+
+  --color-accent-emerald: #6ee7b7;
+  --color-accent-sky: #7dd3fc;
+  --color-accent-amber: #fcd34d;
+  --color-accent-violet: #c4b5fd;
+  --color-delta-up: #34d399;
+  --color-delta-down: #fb7185;
 }
 
 [data-theme="daylight"] {
@@ -192,6 +225,17 @@
     inset 0 1px 0 0 rgba(255, 255, 255, 1),
     0 1px 2px rgba(20, 20, 26, 0.06);
   --snow-flake-rgb: 148, 163, 184;
+  --studio-panel-shadow:
+    0 12px 30px -10px rgba(15, 23, 42, 0.14),
+    0 2px 10px -2px rgba(15, 23, 42, 0.06),
+    -6px 0 18px -8px rgba(15, 23, 42, 0.08);
+
+  --color-accent-emerald: #047857;
+  --color-accent-sky: #0369a1;
+  --color-accent-amber: #b45309;
+  --color-accent-violet: #6d28d9;
+  --color-delta-up: #047857;
+  --color-delta-down: #be123c;
 }
 
 @theme inline {
@@ -236,6 +280,13 @@
 
   --color-discord: var(--color-discord);
   --color-on-discord: var(--color-on-discord);
+
+  --color-accent-emerald: var(--color-accent-emerald);
+  --color-accent-sky: var(--color-accent-sky);
+  --color-accent-amber: var(--color-accent-amber);
+  --color-accent-violet: var(--color-accent-violet);
+  --color-delta-up: var(--color-delta-up);
+  --color-delta-down: var(--color-delta-down);
 
   --font-headline: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-body: "DM Sans", system-ui, sans-serif;

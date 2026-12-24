@@ -6,12 +6,14 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::models::UpdaterStatus;
+use crate::obs_bridge::ObsBridge;
 
 #[derive(Clone)]
 pub struct UpdaterRuntime {
     status: Arc<StdMutex<UpdaterStatus>>,
     pending_update: Arc<AsyncMutex<Option<Update>>>,
     app_handle: Arc<RwLock<Option<AppHandle>>>,
+    obs: Arc<RwLock<Option<ObsBridge>>>,
     configured: Arc<RwLock<bool>>,
 }
 
@@ -30,7 +32,14 @@ impl UpdaterRuntime {
             })),
             pending_update: Arc::new(AsyncMutex::new(None)),
             app_handle: Arc::new(RwLock::new(None)),
+            obs: Arc::new(RwLock::new(None)),
             configured: Arc::new(RwLock::new(false)),
+        }
+    }
+
+    pub fn attach_obs(&self, obs: ObsBridge) {
+        if let Ok(mut guard) = self.obs.write() {
+            *guard = Some(obs);
         }
     }
 
@@ -213,10 +222,19 @@ impl UpdaterRuntime {
             return Err("Desktop app handle unavailable.".to_string());
         };
 
-        let update_opt = {
+        let mut update_opt = {
             let mut pending = self.pending_update.lock().await;
             pending.take()
         };
+        if update_opt.is_none() {
+            let updater = app
+                .updater()
+                .map_err(|err| format!("Updater unavailable: {err}"))?;
+            update_opt = updater
+                .check()
+                .await
+                .map_err(|err| format!("Update check failed: {err}"))?;
+        }
         let Some(update) = update_opt else {
             return Err("No update is ready to install. Check for updates first.".to_string());
         };
@@ -259,6 +277,10 @@ impl UpdaterRuntime {
                         st.status = "ready".to_string();
                         st.error = None;
                     });
+                    // Shut down OBS sidecar cleanly so the installer can replace files safely
+                    if let Some(obs) = runtime.obs.read().ok().and_then(|g| g.clone()) {
+                        obs.shutdown_sidecar().await;
+                    }
                     // Relaunch cleanly into the updated version
                     app.restart();
                 }

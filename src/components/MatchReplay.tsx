@@ -430,7 +430,7 @@ export function MatchReplay({
   return (
     <div className="flex-1 flex flex-col min-w-0">
       {/* Compact Studio Header */}
-      <header className="px-5 py-3 border-b border-outline-variant flex flex-wrap items-center justify-between gap-3">
+      <header className="px-5 py-3 border-b border-outline-variant/45 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -538,7 +538,7 @@ export function MatchReplay({
             }
           >
             {/* Video Player + Dual Event Track + Scrubber */}
-            <article className="rounded-lg bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
+            <article className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 overflow-hidden flex flex-col">
               <div className="relative bg-black aspect-video max-h-[460px] w-full overflow-hidden flex items-center justify-center">
                 {videoUrl && !videoError ? (
                   <>
@@ -639,7 +639,7 @@ export function MatchReplay({
                   </div>
                 ) : (
                   <div className="p-8 flex flex-col items-center justify-center text-center gap-3">
-                    <span className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface-variant">
+                    <span className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-surface-container-low border border-outline-variant/45 text-on-surface-variant">
                       <Video className="w-6 h-6" aria-hidden="true" />
                     </span>
                     <div className="flex flex-col gap-1 max-w-md">
@@ -694,7 +694,7 @@ export function MatchReplay({
               </div>
 
               {/* Dual-Track Event Marker Strip + Scrubber */}
-              <div className="px-4 py-3 border-t border-outline-variant flex flex-col gap-2 bg-surface-container-lowest">
+              <div className="px-4 py-3 border-t border-outline-variant/45 flex flex-col gap-2 bg-surface-container-lowest">
                 {allEvents.length > 0 && (
                   <div className="flex flex-col gap-1.5">
                     {/* Track 1: Kills / Deaths / Bookmarks */}
@@ -866,7 +866,7 @@ export function MatchReplay({
 
                 {/* Clickable Timeline Moments List */}
                 {allEvents.length > 0 && showMomentsList && (
-                  <div className="flex flex-col gap-2 pt-2 border-t border-outline-variant">
+                  <div className="flex flex-col gap-2 pt-2 border-t border-outline-variant/45">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div
                         className="flex flex-wrap items-center gap-1"
@@ -909,7 +909,7 @@ export function MatchReplay({
                       <div
                         role="list"
                         aria-label="Clickable timeline moments"
-                        className="max-h-36 overflow-y-auto divide-y divide-outline-variant/60 rounded-md bg-surface-container-low border border-outline-variant"
+                        className="max-h-36 overflow-y-auto divide-y divide-outline-variant/45 rounded-md bg-surface-container-low border border-outline-variant/45"
                       >
                         {events.map((ev) => {
                           const isActive = activeEventLabel === ev.label;
@@ -962,7 +962,7 @@ export function MatchReplay({
 
             {/* Telemetry Graph Card (with Ascent-style metric dropdown selector) */}
             {match && activeGraph && (
-              <article className="rounded-lg bg-surface-container-lowest border border-outline-variant p-4 flex flex-col gap-3">
+              <article className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-4 flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="text-[13px] font-semibold text-on-surface">
@@ -996,7 +996,7 @@ export function MatchReplay({
                     {metricMenuOpen && (
                       <div
                         role="menu"
-                        className="absolute right-0 bottom-full mb-1.5 w-64 rounded-lg bg-surface-container-high border border-outline-variant shadow-2xl p-1.5 z-30"
+                        className="absolute right-0 bottom-full mb-1.5 w-64 rounded-lg bg-surface-container-high border border-outline-variant/45 shadow-2xl p-1.5 z-30"
                       >
                         <div className="px-2.5 py-1 text-[11px] font-medium text-on-surface-variant">
                           Graph
@@ -1132,19 +1132,17 @@ export function MatchReplay({
                 </div>
 
                 <div className="flex items-center justify-between font-mono text-[11px] text-on-surface-variant tabular-nums">
-                  <span>5:00</span>
-                  <span>10:00</span>
-                  <span>15:00</span>
-                  <span>20:00</span>
-                  <span>{formatSeconds(match.durationSeconds)}</span>
+                  {[0.2, 0.4, 0.6, 0.8, 1].map((frac) => (
+                    <span key={frac}>{formatSeconds(Math.round(match.durationSeconds * frac))}</span>
+                  ))}
                 </div>
               </article>
             )}
 
             {/* 3-Minute CS Interval Comparison */}
             {match?.timelineCsComparison && match.timelineCsComparison.length > 0 && (
-              <article className="rounded-lg bg-surface-container-lowest border border-outline-variant overflow-hidden">
-                <div className="px-4 py-3 border-b border-outline-variant flex flex-wrap items-center justify-between gap-2">
+              <article className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 overflow-hidden">
+                <div className="px-4 py-3 border-b border-outline-variant/45 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="font-headline text-[14px] font-semibold text-on-surface">
                       3-Minute CS Interval Comparison
@@ -1161,14 +1159,14 @@ export function MatchReplay({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-outline-variant bg-surface-container-low text-[11px] font-semibold text-on-surface-variant">
+                      <tr className="border-b border-outline-variant/45 bg-surface-container-low text-[11px] font-semibold text-on-surface-variant">
                         <th className="px-4 py-2">Minute</th>
                         <th className="px-3 py-2 text-right">{match.champion} CS</th>
                         <th className="px-3 py-2 text-right">{match.opponent} CS</th>
                         <th className="px-4 py-2 text-right">CS Diff</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-outline-variant font-mono text-[12px] tabular-nums">
+                    <tbody className="divide-y divide-outline-variant/45 font-mono text-[12px] tabular-nums">
                       {match.timelineCsComparison.map((row) => (
                         <tr
                           key={row.minute}
@@ -1201,12 +1199,12 @@ export function MatchReplay({
 
           {/* Right 4 cols: Docked Inspector */}
           {match && (
-            <aside className="lg:col-span-4 rounded-lg bg-surface-container-lowest border border-outline-variant flex flex-col">
+            <aside className="lg:col-span-4 rounded-lg bg-surface-container-lowest border border-outline-variant/45 flex flex-col">
               {/* Underline Tab Strip */}
               <div
                 role="tablist"
                 aria-label="Inspector tabs"
-                className="px-4 pt-3 flex items-center gap-6 border-b border-outline-variant"
+                className="px-4 pt-3 flex items-center gap-6 border-b border-outline-variant/45"
               >
                 {(
                   [
@@ -1242,7 +1240,7 @@ export function MatchReplay({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <ChampionIcon
                         championName={match.champion}
-                        className="w-10 h-10 border border-outline-variant shrink-0"
+                        className="w-10 h-10 border border-outline-variant/45 shrink-0"
                         roundedClass="rounded-md"
                       />
                       <div className="min-w-0">
@@ -1314,7 +1312,6 @@ export function MatchReplay({
                       />
                       <polygon
                         points={match.radarPoints}
-                        transform="translate(5, 0)"
                         fill="var(--color-primary)"
                         fillOpacity="0.34"
                         stroke="var(--color-primary-container)"
@@ -1336,7 +1333,7 @@ export function MatchReplay({
                         fill="var(--color-on-surface-variant)"
                         fontSize="9.5"
                       >
-                        Taken
+                        Survive
                       </text>
                       <text
                         x="148"
@@ -1369,7 +1366,7 @@ export function MatchReplay({
                   </div>
 
                   {/* Team Scoreboards with Mini Damage Bars */}
-                  <div className="flex flex-col gap-4 pt-1 border-t border-outline-variant">
+                  <div className="flex flex-col gap-4 pt-1 border-t border-outline-variant/45">
                     {renderTeamRoster(
                       `${isWin ? 'Victory' : 'Defeat'} · Blue Team`,
                       isWin ? 'text-win' : 'text-loss',
@@ -1385,7 +1382,7 @@ export function MatchReplay({
                   </div>
 
                   {/* Lane Matchup */}
-                  <div className="flex flex-col gap-1.5 pt-2 border-t border-outline-variant">
+                  <div className="flex flex-col gap-1.5 pt-2 border-t border-outline-variant/45">
                     <div className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="font-semibold text-on-surface shrink-0">Lane Matchup</span>
                       <div className="flex items-center gap-1.5 text-on-surface-variant min-w-0">
@@ -1399,7 +1396,7 @@ export function MatchReplay({
                         </span>
                         <ChampionIcon
                           championName={match.opponent}
-                          className="w-5 h-5 border border-outline-variant shrink-0"
+                          className="w-5 h-5 border border-outline-variant/45 shrink-0"
                         />
                       </div>
                     </div>
@@ -1417,7 +1414,7 @@ export function MatchReplay({
 
                   {/* Final Items + Save Build */}
                   {match.items.length > 0 && (
-                    <div className="flex flex-col gap-2 pt-2 border-t border-outline-variant">
+                    <div className="flex flex-col gap-2 pt-2 border-t border-outline-variant/45">
                       <div className="flex items-center justify-between gap-2 text-[12px]">
                         <div className="flex items-baseline gap-2">
                           <span className="font-semibold text-on-surface">Final Items</span>
@@ -1506,7 +1503,7 @@ export function MatchReplay({
                       matchNotes.map((n) => (
                         <div
                           key={n.id}
-                          className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-1.5"
+                          className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant/45 flex flex-col gap-1.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="px-1.5 py-0.5 rounded border font-mono text-[11px] font-medium bg-surface-container-high text-on-surface-variant border-outline-variant">
@@ -1534,7 +1531,7 @@ export function MatchReplay({
                   <p className="text-[13px] text-on-surface-variant">
                     Post this match summary straight to your configured Discord webhook.
                   </p>
-                  <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-1">
+                  <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant/45 flex flex-col gap-1">
                     <span className="font-mono text-[11px] text-on-primary-tint">
                       {webhookChannel}
                     </span>

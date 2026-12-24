@@ -172,9 +172,9 @@ function DeltaPill({
   const bad = invert ? delta > 0.05 : delta < -0.05;
   const Icon = good ? ArrowUpRight : bad ? ArrowDownRight : Minus;
   const cls = good
-    ? 'text-emerald-400'
+    ? 'text-delta-up'
     : bad
-      ? 'text-rose-400'
+      ? 'text-delta-down'
       : 'text-on-surface-variant';
   return (
     <span className={`inline-flex items-center gap-0.5 font-mono text-[12px] font-semibold tabular-nums ${cls}`}>
@@ -415,7 +415,7 @@ export function AccountAnalyticsPanels({
       {/* Interactive Performance Stats Graph */}
       <section
         aria-label="Performance stats graph"
-        className="rounded-lg bg-surface-container-lowest border border-outline-variant p-5 flex flex-col gap-4"
+        className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-5 flex flex-col gap-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-col gap-0.5">
@@ -430,7 +430,7 @@ export function AccountAnalyticsPanels({
           </div>
 
           <div
-            className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-surface-container-low border border-outline-variant"
+            className="flex flex-wrap items-center gap-1 p-1 rounded-md bg-surface-container-low border border-outline-variant/45"
             role="tablist"
             aria-label="Stats graph metric"
           >
@@ -495,7 +495,7 @@ export function AccountAnalyticsPanels({
         </div>
 
         {!chartData ? (
-          <div className="h-[190px] rounded-md bg-surface-container-low/60 border border-dashed border-outline-variant flex flex-col items-center justify-center text-center px-6 gap-1.5">
+          <div className="h-[190px] rounded-md bg-surface-container-low/60 border border-dashed border-outline-variant/45 flex flex-col items-center justify-center text-center px-6 gap-1.5">
             <TrendingUp className="w-6 h-6 text-on-surface-variant/60" aria-hidden="true" />
             <p className="text-[13px] font-semibold text-on-surface">
               {activeTab === 'rank_lp'
@@ -624,7 +624,7 @@ export function AccountAnalyticsPanels({
       {/* Stacked Last 20 Games Improvement Panel (Same Page, Directly Below) */}
       <section
         aria-label="Last 20 games improvement tracker"
-        className="rounded-lg bg-surface-container-lowest border border-outline-variant p-5 flex flex-col gap-4"
+        className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-5 flex flex-col gap-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-0.5">
@@ -646,7 +646,7 @@ export function AccountAnalyticsPanels({
           {/* Card 1: KDA & Win Rate */}
           <div className="p-4 rounded-lg bg-emerald-500/[0.06] border border-emerald-500/25 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-emerald-300">KDA &amp; Win Rate</span>
+              <span className="text-[12px] font-semibold text-accent-emerald">KDA &amp; Win Rate</span>
               {improvement.total >= 2 && <DeltaPill delta={improvement.rKda - improvement.eKda} decimals={2} />}
             </div>
             <div className="flex items-baseline gap-2 font-mono tabular-nums">
@@ -671,7 +671,7 @@ export function AccountAnalyticsPanels({
           {/* Card 2: CS/min & Gold/min */}
           <div className="p-4 rounded-lg bg-amber-500/[0.06] border border-amber-500/25 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-amber-300">CS/m &amp; Gold/m</span>
+              <span className="text-[12px] font-semibold text-accent-amber">CS/m &amp; Gold/m</span>
               {improvement.total >= 2 && <DeltaPill delta={improvement.rCs - improvement.eCs} decimals={1} />}
             </div>
             <div className="flex items-baseline gap-2 font-mono tabular-nums">
@@ -696,7 +696,7 @@ export function AccountAnalyticsPanels({
           {/* Card 3: DMG/min & Vision */}
           <div className="p-4 rounded-lg bg-violet-500/[0.06] border border-violet-500/25 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-violet-300">DMG/m &amp; Vision</span>
+              <span className="text-[12px] font-semibold text-accent-violet">DMG/m &amp; Vision</span>
               {improvement.total >= 2 && <DeltaPill delta={improvement.rDpm - improvement.eDpm} decimals={0} />}
             </div>
             <div className="flex items-baseline gap-2 font-mono tabular-nums">
@@ -721,7 +721,7 @@ export function AccountAnalyticsPanels({
           {/* Card 4: Rank & LP */}
           <div className="p-4 rounded-lg bg-sky-500/[0.06] border border-sky-500/25 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-sky-300">Rank &amp; LP</span>
+              <span className="text-[12px] font-semibold text-accent-sky">Rank &amp; LP</span>
               {filteredSnapshots.length >= 2 && (
                 <DeltaPill delta={improvement.lpDelta} decimals={0} suffix=" LP" />
               )}

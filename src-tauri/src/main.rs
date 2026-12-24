@@ -100,11 +100,22 @@ fn main() {
     let obs_bridge = ObsBridge::from_env();
     let obs_for_exit = obs_bridge.clone();
     let initial_obs_dir = std::env::var("OBS_OUTPUT_DIR").unwrap_or_default();
-    let desktop = DesktopRuntime::new(initial_obs_dir, false);
+    let settings_file_path = config_dir().map(|d| d.join("desktop-settings.json"));
+    let desktop = DesktopRuntime::new(initial_obs_dir, false, settings_file_path);
     let updater = UpdaterRuntime::new(env!("CARGO_PKG_VERSION").to_string());
+    updater.attach_obs(obs_bridge.clone());
     let env_file_path = primary_env_path();
 
     let (api_port, worker) = runtime.block_on(async {
+        let configured_obs_dir = desktop
+            .obs_output_dir
+            .read()
+            .ok()
+            .map(|g| g.trim().to_string())
+            .unwrap_or_default();
+        if !configured_obs_dir.is_empty() {
+            obs_bridge.set_output_dir(PathBuf::from(configured_obs_dir)).await;
+        }
         obs_bridge.try_launch_sidecar().await;
 
         let worker = RiotMatchWorker::new(riot_client.clone(), obs_bridge.clone());
@@ -209,7 +220,18 @@ fn main() {
                 if updater_configured {
                     app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
                     updater_for_setup.attach_app(app.handle().clone(), true);
-                    updater_for_setup.spawn_check(true);
+                    let updater_bg = updater_for_setup.clone();
+                    rt_for_setup.spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                        updater_bg.spawn_check(true);
+                        let mut interval =
+                            tokio::time::interval(std::time::Duration::from_secs(30 * 60));
+                        interval.tick().await;
+                        loop {
+                            interval.tick().await;
+                            updater_bg.spawn_check(true);
+                        }
+                    });
                 } else {
                     updater_for_setup.attach_app(app.handle().clone(), false);
                 }

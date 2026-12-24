@@ -2,7 +2,7 @@ import type { EncoderOption, TimelineCsPoint } from './shared/riotTypes';
 
 export type { EncoderOption };
 
-export type ViewId = 'library' | 'replay' | 'clips' | 'account' | 'settings';
+export type ViewId = 'account' | 'library' | 'clips' | 'replay' | 'builds' | 'settings';
 
 export type ThemeId = 'midnight' | 'hextech' | 'void' | 'daylight';
 
@@ -50,10 +50,10 @@ export type GraphMetricKey = 'gold' | 'cs' | 'xp' | 'apm';
 
 export interface MatchRecord {
   id: string;
-  queue: 'Ranked Solo/Duo' | 'Ranked Flex';
-  queueShort: 'Ranked Solo' | 'Ranked Flex';
-  queueKey: 'solo' | 'flex';
-  role: 'Bot' | 'Mid';
+  queue: string;
+  queueShort: string;
+  queueKey: 'solo' | 'flex' | 'other';
+  role: 'Top' | 'Jungle' | 'Mid' | 'Bot' | 'Support' | 'Fill';
   result: 'Victory' | 'Defeat';
   timeAgo: string;
   recordedDate: string;
@@ -158,7 +158,7 @@ export interface ChampionStat {
   dmg: number;
   kills: number;
   mins: number;
-  queue: 'solo' | 'flex';
+  queue: 'solo' | 'flex' | 'other';
 }
 
 export interface RankSnapshot {

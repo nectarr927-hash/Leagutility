@@ -341,8 +341,8 @@ export function ClipEditor({
     return (
       <div className="flex-1 flex flex-col min-w-0">
         <main className="flex-1 w-full px-6 py-12 flex items-center justify-center">
-          <div className="max-w-md w-full rounded-lg bg-surface-container-lowest border border-outline-variant p-8 flex flex-col items-center text-center gap-3">
-            <span className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface-variant">
+          <div className="max-w-md w-full rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-8 flex flex-col items-center text-center gap-3">
+            <span className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-surface-container-low border border-outline-variant/45 text-on-surface-variant">
               <Film className="w-6 h-6" aria-hidden="true" />
             </span>
             <h1 className="font-headline text-[18px] font-bold text-on-surface">
@@ -479,7 +479,7 @@ export function ClipEditor({
   return (
     <div className="flex-1 flex flex-col min-w-0">
       {/* Compact Header */}
-      <header className="px-5 py-3 border-b border-outline-variant flex flex-wrap items-center justify-between gap-3">
+      <header className="px-5 py-3 border-b border-outline-variant/45 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -514,7 +514,7 @@ export function ClipEditor({
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <div
-            className="inline-flex items-center p-0.5 rounded-lg bg-surface-container-low border border-outline-variant"
+            className="inline-flex items-center p-0.5 rounded-lg bg-surface-container-low border border-outline-variant/45"
             role="group"
             aria-label="Clips view mode"
           >
@@ -609,7 +609,7 @@ export function ClipEditor({
                 <h2 className="font-headline text-[15px] font-semibold text-on-surface">
                   Clips & Unlinked Recordings
                 </h2>
-                <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-surface-container-low border border-outline-variant">
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-surface-container-low border border-outline-variant/45">
                   {(
                     [
                       { id: 'all', label: 'All' },
@@ -638,7 +638,7 @@ export function ClipEditor({
             </div>
 
             {filteredLibrary.length === 0 ? (
-              <div className="rounded-lg bg-surface-container-lowest border border-outline-variant p-12 flex flex-col items-center justify-center text-center gap-3">
+              <div className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-12 flex flex-col items-center justify-center text-center gap-3">
                 <Scissors className="w-8 h-8 text-on-surface-variant/60" aria-hidden="true" />
                 <div className="flex flex-col gap-1 max-w-md">
                   <p className="font-headline text-[15px] font-semibold text-on-surface">
@@ -667,7 +667,7 @@ export function ClipEditor({
                   const isRenaming = renamingId === vod.id;
                   return (
                     <article key={vod.id} className="group flex flex-col gap-2 min-w-0">
-                      <div className="relative aspect-video rounded-lg overflow-hidden bg-surface-dim border border-outline-variant group-hover:border-primary/70 transition-colors">
+                      <div className="relative aspect-video rounded-lg overflow-hidden bg-surface-dim border border-outline-variant/45 group-hover:border-primary/70 transition-colors">
                         <button
                           type="button"
                           onClick={() => {
@@ -833,7 +833,7 @@ export function ClipEditor({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left 8 cols */}
           <section className="lg:col-span-8 flex flex-col gap-3">
-            <article className="rounded-lg bg-surface-container-lowest border border-outline-variant overflow-hidden flex flex-col">
+            <article className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 overflow-hidden flex flex-col">
               {/* Video Viewport */}
               <div className="relative bg-black aspect-video max-h-[450px] w-full overflow-hidden flex items-center justify-center">
                 {videoUrl && !videoError ? (
@@ -952,10 +952,10 @@ export function ClipEditor({
               </div>
 
               {/* Event Strip + Purple-Bordered Trim Timeline + Controls */}
-              <div className="p-4 border-t border-outline-variant flex flex-col gap-3">
+              <div className="p-4 border-t border-outline-variant/45 flex flex-col gap-3">
                 {/* Purple-Bordered Trim Range Track */}
                 <div
-                  className="relative h-14 rounded-md bg-surface-container-low border border-outline-variant flex items-center px-3"
+                  className="relative h-14 rounded-md bg-surface-container-low border border-outline-variant/45 flex items-center px-3"
                   aria-label="Clip trim timeline"
                 >
                   <div className="w-full h-8 rounded bg-surface-container relative">
@@ -1112,7 +1112,7 @@ export function ClipEditor({
                 </div>
 
                 {patchedReel && (
-                  <div className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant flex flex-wrap items-center justify-between gap-2">
+                  <div className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant/45 flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-[11px] text-on-surface tabular-nums break-words">
                       {patchedReel.segments}
                     </span>
@@ -1126,8 +1126,8 @@ export function ClipEditor({
           </section>
 
           {/* Right 4 cols: Highlights & Discord Dock */}
-          <aside className="lg:col-span-4 rounded-lg bg-surface-container-lowest border border-outline-variant flex flex-col">
-            <div className="px-4 py-3 border-b border-outline-variant flex items-center justify-between gap-2">
+          <aside className="lg:col-span-4 rounded-lg bg-surface-container-lowest border border-outline-variant/45 flex flex-col">
+            <div className="px-4 py-3 border-b border-outline-variant/45 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="font-headline text-[14px] font-semibold text-on-surface">
                   Highlights
@@ -1146,7 +1146,7 @@ export function ClipEditor({
             </div>
 
             {/* Event Category Checkboxes (matching Screenshot 10) */}
-            <div className="px-4 py-3 border-b border-outline-variant flex flex-col gap-2">
+            <div className="px-4 py-3 border-b border-outline-variant/45 flex flex-col gap-2">
               <span className="text-[12px] font-semibold text-on-surface-variant">
                 From events
               </span>
@@ -1190,7 +1190,7 @@ export function ClipEditor({
             </div>
 
             {/* Numbered Highlight Segments List */}
-            <div className="px-4 py-3 border-b border-outline-variant flex flex-col gap-2">
+            <div className="px-4 py-3 border-b border-outline-variant/45 flex flex-col gap-2">
               <div className="flex items-center justify-between text-[12px]">
                 <span className="font-semibold text-on-surface">
                   {matchedEvents.length} {matchedEvents.length === 1 ? 'clip' : 'clips'}
@@ -1255,7 +1255,7 @@ export function ClipEditor({
             {/* Bottom Title + Channel + Send to Discord CTA */}
             <div className="p-4 flex flex-col gap-3">
               {!webhookConfigured && (
-                <div className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant text-[11px] text-on-surface-variant flex items-center justify-between gap-2">
+                <div className="p-2.5 rounded-md bg-surface-container-low border border-outline-variant/45 text-[11px] text-on-surface-variant flex items-center justify-between gap-2">
                   <span>Add a Discord webhook URL in Settings to send.</span>
                   <button
                     type="button"
@@ -1297,7 +1297,7 @@ export function ClipEditor({
               </label>
 
               {activeVod?.nativeFileName && (
-                <label className="flex items-start gap-2.5 p-2.5 rounded-md bg-surface-container-low border border-outline-variant cursor-pointer">
+                <label className="flex items-start gap-2.5 p-2.5 rounded-md bg-surface-container-low border border-outline-variant/45 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={attachVideo}

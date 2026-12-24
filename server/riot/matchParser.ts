@@ -11,12 +11,15 @@ import type {
   RiotParticipant,
 } from './riotApiClient';
 
-const QUEUE_LABELS: Record<number, { full: string; short: 'Ranked Solo' | 'Ranked Flex' }> = {
+const QUEUE_LABELS: Record<number, { full: string; short: string }> = {
   420: { full: 'Ranked Solo/Duo', short: 'Ranked Solo' },
   440: { full: 'Ranked Flex', short: 'Ranked Flex' },
-  400: { full: 'Normal Draft', short: 'Ranked Solo' },
-  430: { full: 'Normal Blind', short: 'Ranked Solo' },
-  450: { full: 'ARAM', short: 'Ranked Flex' },
+  400: { full: 'Normal Draft', short: 'Normal Draft' },
+  430: { full: 'Normal Blind', short: 'Normal Blind' },
+  490: { full: 'Quickplay', short: 'Quickplay' },
+  480: { full: 'Swiftplay', short: 'Swiftplay' },
+  450: { full: 'ARAM', short: 'ARAM' },
+  700: { full: 'Clash', short: 'Clash' },
 };
 
 function formatDuration(totalSeconds: number): string {
@@ -239,12 +242,19 @@ export function parseRiotMatchData(
   }
 
   const queueMeta = QUEUE_LABELS[info.queueId] ?? {
-    full: 'Ranked Solo/Duo',
-    short: 'Ranked Solo' as const,
+    full: 'Custom / Other',
+    short: 'Other',
   };
 
-  const pos = (player.teamPosition || player.individualPosition || 'BOTTOM').toUpperCase();
-  const roleLabel: 'Bot' | 'Mid' = pos === 'MIDDLE' ? 'Mid' : 'Bot';
+  const pos = (player.teamPosition || player.individualPosition || 'UNKNOWN').toUpperCase();
+  const roleMap: Record<string, ParsedRiotMatch['roleLabel']> = {
+    TOP: 'Top',
+    JUNGLE: 'Jungle',
+    MIDDLE: 'Mid',
+    BOTTOM: 'Bot',
+    UTILITY: 'Support',
+  };
+  const roleLabel: ParsedRiotMatch['roleLabel'] = roleMap[pos] ?? 'Fill';
 
   const itemIds = [
     player.item0,

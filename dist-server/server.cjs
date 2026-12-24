@@ -24105,7 +24105,6 @@ var ObsRecorderBridge = class {
 
 // server/riot/riotApiClient.ts
 var RIOT_ROUTING_HOST = "americas.api.riotgames.com";
-var RIOT_BASE_URL = `https://${RIOT_ROUTING_HOST}`;
 var RETRY_DELAY_MS = 3e3;
 var CLOUD_TIMEOUT_MS = 1e4;
 var RiotApiError = class extends Error {
@@ -24161,9 +24160,9 @@ function validateMatchId(matchId) {
   }
   return clean;
 }
-async function riotFetchJson(path2, retryOnNotIndexed = false) {
+async function riotFetchJson(routingHost, path2, retryOnNotIndexed = false) {
   const apiKey = getApiKey();
-  const url = `${RIOT_BASE_URL}${path2}`;
+  const url = `https://${routingHost}${path2}`;
   const doRequest = async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CLOUD_TIMEOUT_MS);
@@ -24208,7 +24207,7 @@ async function riotFetchJson(path2, retryOnNotIndexed = false) {
     }
     if (res.status === 404) {
       throw new RiotApiError(
-        "No matching Riot account or match was found on the Americas cluster.",
+        `No matching Riot account or match was found on ${routingHost}.`,
         404,
         "NOT_FOUND"
       );
@@ -24237,15 +24236,87 @@ var PLATFORM_BY_TAG = {
   LAN: "la1",
   LA2: "la2",
   LAS: "la2",
+  EUW1: "euw1",
+  EUW: "euw1",
+  EUN1: "eun1",
+  EUNE: "eun1",
+  TR1: "tr1",
+  TR: "tr1",
+  RU: "ru",
+  ME1: "me1",
+  KR: "kr",
+  JP1: "jp1",
+  JP: "jp1",
   OC1: "oc1",
-  OCE: "oc1"
+  OCE: "oc1",
+  PH2: "ph2",
+  PH: "ph2",
+  SG2: "sg2",
+  SG: "sg2",
+  TH2: "th2",
+  TH: "th2",
+  TW2: "tw2",
+  TW: "tw2",
+  VN2: "vn2",
+  VN: "vn2"
 };
-var ALLOWED_PLATFORM_HOSTS = /* @__PURE__ */ new Set(["na1", "br1", "la1", "la2", "oc1"]);
-async function getLeagueEntriesBySummonerId(platform, summonerId, apiKey) {
-  if (!ALLOWED_PLATFORM_HOSTS.has(platform) || !summonerId.trim()) {
-    return { rankedSolo: null, rankedFlex: null };
+var ALLOWED_PLATFORM_HOSTS = new Set(Object.values(PLATFORM_BY_TAG));
+function resolvePlatformByTag(tagLine) {
+  const upperTag = tagLine.trim().toUpperCase();
+  return PLATFORM_BY_TAG[upperTag] ?? "na1";
+}
+function resolveAccountRoutingHost(tagLine) {
+  const platform = resolvePlatformByTag(tagLine);
+  switch (platform) {
+    case "euw1":
+    case "eun1":
+    case "tr1":
+    case "ru":
+    case "me1":
+      return "europe.api.riotgames.com";
+    case "kr":
+    case "jp1":
+    case "oc1":
+    case "ph2":
+    case "sg2":
+    case "th2":
+    case "tw2":
+    case "vn2":
+      return "asia.api.riotgames.com";
+    default:
+      return "americas.api.riotgames.com";
   }
-  const url = `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-summoner/${encodeURIComponent(summonerId.trim())}`;
+}
+function resolveMatchRoutingHostByPlatform(platform) {
+  switch (platform.toLowerCase()) {
+    case "euw1":
+    case "eun1":
+    case "tr1":
+    case "ru":
+    case "me1":
+      return "europe.api.riotgames.com";
+    case "kr":
+    case "jp1":
+      return "asia.api.riotgames.com";
+    case "oc1":
+    case "ph2":
+    case "sg2":
+    case "th2":
+    case "tw2":
+    case "vn2":
+      return "sea.api.riotgames.com";
+    default:
+      return "americas.api.riotgames.com";
+  }
+}
+function resolveMatchRoutingHostByTag(tagLine) {
+  return resolveMatchRoutingHostByPlatform(resolvePlatformByTag(tagLine));
+}
+function resolveMatchRoutingHostByMatchId(matchId) {
+  const prefix = matchId.trim().split("_")[0]?.toLowerCase() ?? "na1";
+  return resolveMatchRoutingHostByPlatform(prefix);
+}
+async function fetchLeagueEntries(url, apiKey) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CLOUD_TIMEOUT_MS);
   try {
@@ -24257,9 +24328,9 @@ async function getLeagueEntriesBySummonerId(platform, summonerId, apiKey) {
         Accept: "application/json"
       }
     });
-    if (!res.ok) return { rankedSolo: null, rankedFlex: null };
+    if (!res.ok) return null;
     const entries = await res.json();
-    if (!Array.isArray(entries)) return { rankedSolo: null, rankedFlex: null };
+    if (!Array.isArray(entries)) return null;
     const soloRaw = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
     const flexRaw = entries.find((e) => e.queueType === "RANKED_FLEX_SR");
     const toMeta = (raw, qt) => {
@@ -24278,16 +24349,33 @@ async function getLeagueEntriesBySummonerId(platform, summonerId, apiKey) {
       rankedFlex: toMeta(flexRaw, "RANKED_FLEX_SR")
     };
   } catch {
-    return { rankedSolo: null, rankedFlex: null };
+    return null;
   } finally {
     clearTimeout(timer);
   }
 }
+async function getLeagueEntriesByPuuidOrSummoner(platform, puuid, summonerId, apiKey) {
+  if (!ALLOWED_PLATFORM_HOSTS.has(platform)) {
+    return { rankedSolo: null, rankedFlex: null };
+  }
+  const byPuuid = await fetchLeagueEntries(
+    `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-puuid/${encodeURIComponent(puuid.trim())}`,
+    apiKey
+  );
+  if (byPuuid) return byPuuid;
+  if (summonerId && summonerId.trim()) {
+    const bySummoner = await fetchLeagueEntries(
+      `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-summoner/${encodeURIComponent(summonerId.trim())}`,
+      apiKey
+    );
+    if (bySummoner) return bySummoner;
+  }
+  return { rankedSolo: null, rankedFlex: null };
+}
 async function getSummonerProfileByPuuid(puuid, tagLine) {
   const cleanPuuid = puuid.trim();
   if (!cleanPuuid || cleanPuuid.length > 128) return null;
-  const upperTag = tagLine.trim().toUpperCase();
-  const platform = PLATFORM_BY_TAG[upperTag] ?? "na1";
+  const platform = resolvePlatformByTag(tagLine);
   if (!ALLOWED_PLATFORM_HOSTS.has(platform)) return null;
   const apiKey = getApiKey();
   const url = `https://${platform}.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/${encodeURIComponent(cleanPuuid)}`;
@@ -24307,7 +24395,12 @@ async function getSummonerProfileByPuuid(puuid, tagLine) {
     if (typeof data.profileIconId !== "number" || typeof data.summonerLevel !== "number") {
       return null;
     }
-    const ranked = typeof data.id === "string" && data.id.trim() ? await getLeagueEntriesBySummonerId(platform, data.id, apiKey) : { rankedSolo: null, rankedFlex: null };
+    const ranked = await getLeagueEntriesByPuuidOrSummoner(
+      platform,
+      cleanPuuid,
+      data.id,
+      apiKey
+    );
     return {
       profileIconId: data.profileIconId,
       summonerLevel: data.summonerLevel,
@@ -24323,37 +24416,46 @@ async function getSummonerProfileByPuuid(puuid, tagLine) {
 }
 async function getAccountByRiotId(gameNameRaw, tagLineRaw) {
   const { gameName, tagLine } = validateRiotIdInput(gameNameRaw, tagLineRaw);
+  const routingHost = resolveAccountRoutingHost(tagLine);
   const path2 = `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`;
-  return riotFetchJson(path2, false);
+  return riotFetchJson(routingHost, path2, false);
 }
-async function getRecentMatchIds(puuid, count = 5) {
+async function getRecentMatchIds(puuid, count = 20, tagLine = "NA1") {
   const cleanPuuid = puuid.trim();
   if (!cleanPuuid || cleanPuuid.length > 128) {
     throw new RiotApiError("Invalid player PUUID received from Riot API.", 502, "INVALID_PUUID");
   }
-  const safeCount = Math.min(10, Math.max(1, Math.floor(count || 5)));
+  const safeCount = Math.min(20, Math.max(1, Math.floor(count || 20)));
+  const routingHost = resolveMatchRoutingHostByTag(tagLine);
   const path2 = `/lol/match/v5/matches/by-puuid/${encodeURIComponent(cleanPuuid)}/ids?start=0&count=${safeCount}`;
-  const ids = await riotFetchJson(path2, true);
+  const ids = await riotFetchJson(routingHost, path2, true);
   if (!Array.isArray(ids) || ids.length === 0) {
     throw new RiotApiError(
-      "No recent matches found for this Riot ID on the Americas cluster.",
+      `No recent matches found for this Riot ID on ${routingHost}.`,
       404,
       "NO_MATCHES"
     );
   }
   return ids.map((id) => validateMatchId(id));
 }
-async function getLatestMatchId(puuid) {
-  const ids = await getRecentMatchIds(puuid, 1);
+async function getLatestMatchId(puuid, tagLine = "NA1") {
+  const ids = await getRecentMatchIds(puuid, 1, tagLine);
   return ids[0];
 }
 async function getMatchSummary(matchId) {
   const validId = validateMatchId(matchId);
-  return riotFetchJson(`/lol/match/v5/matches/${encodeURIComponent(validId)}`, true);
+  const routingHost = resolveMatchRoutingHostByMatchId(validId);
+  return riotFetchJson(
+    routingHost,
+    `/lol/match/v5/matches/${encodeURIComponent(validId)}`,
+    true
+  );
 }
 async function getMatchTimeline(matchId) {
   const validId = validateMatchId(matchId);
+  const routingHost = resolveMatchRoutingHostByMatchId(validId);
   return riotFetchJson(
+    routingHost,
     `/lol/match/v5/matches/${encodeURIComponent(validId)}/timeline`,
     true
   );
@@ -24530,9 +24632,12 @@ var LiveClientDetector = class {
 var QUEUE_LABELS = {
   420: { full: "Ranked Solo/Duo", short: "Ranked Solo" },
   440: { full: "Ranked Flex", short: "Ranked Flex" },
-  400: { full: "Normal Draft", short: "Ranked Solo" },
-  430: { full: "Normal Blind", short: "Ranked Solo" },
-  450: { full: "ARAM", short: "Ranked Flex" }
+  400: { full: "Normal Draft", short: "Normal Draft" },
+  430: { full: "Normal Blind", short: "Normal Blind" },
+  490: { full: "Quickplay", short: "Quickplay" },
+  480: { full: "Swiftplay", short: "Swiftplay" },
+  450: { full: "ARAM", short: "ARAM" },
+  700: { full: "Clash", short: "Clash" }
 };
 function formatDuration(totalSeconds) {
   const sec = Math.max(0, Math.floor(totalSeconds));
@@ -24696,11 +24801,18 @@ function parseRiotMatchData(account, summary, timeline) {
     xpSeries.push((pf.xp ?? 0) - (of?.xp ?? 0));
   }
   const queueMeta = QUEUE_LABELS[info.queueId] ?? {
-    full: "Ranked Solo/Duo",
-    short: "Ranked Solo"
+    full: "Custom / Other",
+    short: "Other"
   };
-  const pos = (player.teamPosition || player.individualPosition || "BOTTOM").toUpperCase();
-  const roleLabel = pos === "MIDDLE" ? "Mid" : "Bot";
+  const pos = (player.teamPosition || player.individualPosition || "UNKNOWN").toUpperCase();
+  const roleMap = {
+    TOP: "Top",
+    JUNGLE: "Jungle",
+    MIDDLE: "Mid",
+    BOTTOM: "Bot",
+    UTILITY: "Support"
+  };
+  const roleLabel = roleMap[pos] ?? "Fill";
   const itemIds = [
     player.item0,
     player.item1,
@@ -24779,17 +24891,17 @@ function parseRiotMatchData(account, summary, timeline) {
 // server/riot/worker.ts
 async function fetchLatestParsedMatch(gameName, tagLine) {
   const account = await getAccountByRiotId(gameName, tagLine);
-  const matchId = await getLatestMatchId(account.puuid);
+  const matchId = await getLatestMatchId(account.puuid, account.tagLine);
   const [summary, timeline] = await Promise.all([
     getMatchSummary(matchId),
     getMatchTimeline(matchId)
   ]);
   return parseRiotMatchData(account, summary, timeline);
 }
-async function fetchRecentParsedMatches(gameName, tagLine, count = 5) {
+async function fetchRecentParsedMatches(gameName, tagLine, count = 20) {
   const account = await getAccountByRiotId(gameName, tagLine);
   const [matchIds, summonerMeta] = await Promise.all([
-    getRecentMatchIds(account.puuid, count),
+    getRecentMatchIds(account.puuid, count, account.tagLine),
     getSummonerProfileByPuuid(account.puuid, account.tagLine)
   ]);
   const profile = summonerMeta ? {
@@ -24910,7 +25022,7 @@ var RiotMatchWorker = class {
       this.fetchInFlight = false;
     }
   }
-  async lookupRecentMatches(gameName, tagLine, count = 5) {
+  async lookupRecentMatches(gameName, tagLine, count = 20) {
     this.fetchInFlight = true;
     this.state = "FETCHING";
     this.lastError = null;
@@ -25504,9 +25616,42 @@ async function createServer() {
     const mime = getVideoMime(ext);
     const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : "";
     if (rangeHeader.startsWith("bytes=")) {
-      const [startStr, endStr] = rangeHeader.replace("bytes=", "").split("-");
-      const start = Math.min(Number(startStr) || 0, Math.max(0, totalSize - 1));
-      const requestedEnd = endStr ? Number(endStr) : Math.min(start + 4 * 1024 * 1024 - 1, totalSize - 1);
+      const rangeVal = rangeHeader.slice("bytes=".length).trim();
+      const dashIdx = rangeVal.indexOf("-");
+      if (dashIdx === -1 || totalSize === 0) {
+        res.status(416).setHeader("Content-Range", `bytes */${totalSize}`).end();
+        return;
+      }
+      const startStr = rangeVal.slice(0, dashIdx).trim();
+      const endStr = rangeVal.slice(dashIdx + 1).trim();
+      let start;
+      let requestedEnd;
+      if (!startStr && endStr) {
+        const suffix = Number(endStr);
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          res.status(416).setHeader("Content-Range", `bytes */${totalSize}`).end();
+          return;
+        }
+        start = Math.max(0, totalSize - Math.floor(suffix));
+        requestedEnd = totalSize - 1;
+      } else {
+        start = Number(startStr);
+        if (!Number.isFinite(start) || start < 0 || start >= totalSize) {
+          res.status(416).setHeader("Content-Range", `bytes */${totalSize}`).end();
+          return;
+        }
+        start = Math.floor(start);
+        if (endStr) {
+          const parsedEnd = Number(endStr);
+          if (!Number.isFinite(parsedEnd) || parsedEnd < start) {
+            res.status(416).setHeader("Content-Range", `bytes */${totalSize}`).end();
+            return;
+          }
+          requestedEnd = Math.min(Math.floor(parsedEnd), totalSize - 1);
+        } else {
+          requestedEnd = Math.min(start + 4 * 1024 * 1024 - 1, totalSize - 1);
+        }
+      }
       const end = Math.min(Math.max(start, requestedEnd), totalSize - 1);
       const chunkSize = end - start + 1;
       res.status(206);
@@ -25586,8 +25731,8 @@ async function createServer() {
       });
       return;
     }
-    const requestedCount = typeof body.count === "number" ? body.count : 5;
-    const safeCount = Math.min(10, Math.max(1, Math.floor(requestedCount)));
+    const requestedCount = typeof body.count === "number" ? body.count : 20;
+    const safeCount = Math.min(20, Math.max(1, Math.floor(requestedCount)));
     try {
       const result = await worker.lookupRecentMatches(
         parsedInput.gameName,

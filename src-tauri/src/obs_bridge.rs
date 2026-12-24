@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -50,6 +51,7 @@ pub struct ObsBridge {
     host: String,
     port: u16,
     password: String,
+    req_counter: Arc<AtomicU64>,
     inner: Arc<Mutex<ObsInner>>,
 }
 
@@ -86,6 +88,7 @@ impl ObsBridge {
             host,
             port,
             password,
+            req_counter: Arc::new(AtomicU64::new(1)),
             inner: Arc::new(Mutex::new(ObsInner {
                 recording: false,
                 replay_buffer_active: false,
@@ -876,6 +879,16 @@ impl ObsBridge {
                 .await;
             let _ = self
                 .send_obs_request_with_data(
+                    "SetProfileParameter",
+                    Some(json!({
+                        "parameterCategory": "SimpleOutput",
+                        "parameterName": "RecRBTime",
+                        "parameterValue": replay_sec.to_string(),
+                    })),
+                )
+                .await;
+            let _ = self
+                .send_obs_request_with_data(
                     "SetInputMute",
                     Some(json!({
                         "inputName": "Microphone",
@@ -952,6 +965,10 @@ impl ObsBridge {
         self.inner.lock().await.last_output_path.clone()
     }
 
+    pub async fn set_output_dir(&self, dir: PathBuf) {
+        self.inner.lock().await.output_dir = Some(dir);
+    }
+
     async fn probe_ws(&self) -> bool {
         let addr = format!("{}:{}", self.host, self.port);
         matches!(
@@ -1014,10 +1031,7 @@ impl ObsBridge {
         let url = format!("ws://{}:{}", self.host, self.port);
         let req_id = format!(
             "leagutility_{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0)
+            self.req_counter.fetch_add(1, Ordering::Relaxed)
         );
         let password = self.effective_ws_password();
         let req_type = request_type.to_string();
@@ -1301,6 +1315,32 @@ impl ObsBridge {
         }
     }
 
+    pub fn write_bookmark_manifest(
+        video_path: &Path,
+        bookmarks: Vec<u64>,
+        duration_sec: i64,
+    ) {
+        let mut manifest_os = video_path.as_os_str().to_os_string();
+        manifest_os.push(".leagutility.json");
+        let manifest_path = PathBuf::from(manifest_os);
+
+        let manifest = RecordingMatchManifest {
+            match_id: String::new(),
+            queue: "Recording".to_string(),
+            champion: String::new(),
+            result: String::new(),
+            kda: String::new(),
+            cs: 0,
+            duration_sec: duration_sec.max(0),
+            events: Vec::new(),
+            bookmarks,
+        };
+
+        if let Ok(json_str) = serde_json::to_string_pretty(&manifest) {
+            let _ = std::fs::write(manifest_path, json_str);
+        }
+    }
+
     pub fn read_recording_manifest(video_path: &Path) -> Option<RecordingMatchManifest> {
         let mut manifest_os = video_path.as_os_str().to_os_string();
         manifest_os.push(".leagutility.json");
@@ -1362,10 +1402,13 @@ impl ObsBridge {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let status = cmd
-            .status()
-            .await
-            .map_err(|_| "Could not run FFmpeg to cut clip.".to_string())?;
+        let status = cmd.status().await.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                "FFmpeg is not installed or not on PATH.".to_string()
+            } else {
+                "Could not run FFmpeg to cut clip.".to_string()
+            }
+        })?;
         if !status.success() {
             return Err("FFmpeg exited with an error while trimming the clip.".to_string());
         }
@@ -1394,11 +1437,14 @@ impl ObsBridge {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             probe_cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        let probe_stderr = probe_cmd
-            .output()
-            .await
-            .map(|out| String::from_utf8_lossy(&out.stderr).to_ascii_lowercase())
-            .unwrap_or_default();
+        let probe_output = probe_cmd.output().await.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                "FFmpeg is not installed or not on PATH.".to_string()
+            } else {
+                "Could not run FFmpeg to inspect the recording.".to_string()
+            }
+        })?;
+        let probe_stderr = String::from_utf8_lossy(&probe_output.stderr).to_ascii_lowercase();
 
         let is_h264 = probe_stderr.contains("video: h264");
         let is_aac = probe_stderr.contains("audio: aac");
@@ -1616,10 +1662,13 @@ impl ObsBridge {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let status = cmd
-            .status()
-            .await
-            .map_err(|_| "Could not run FFmpeg to compress clip for Discord.".to_string())?;
+        let status = cmd.status().await.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                "FFmpeg is not installed or not on PATH.".to_string()
+            } else {
+                "Could not run FFmpeg to compress clip for Discord.".to_string()
+            }
+        })?;
         if !status.success() {
             let _ = std::fs::remove_file(&out_path);
             return Err("FFmpeg could not compress this video for Discord.".to_string());

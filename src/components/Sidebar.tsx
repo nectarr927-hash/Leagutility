@@ -3,9 +3,9 @@ import {
   BarChart3,
   Gamepad2,
   HardDrive,
+  Layers,
   Scissors,
   Settings,
-  Swords,
   User,
   X,
 } from 'lucide-react';
@@ -16,7 +16,6 @@ import { formatBytes } from '../utils/vodStorage';
 interface SidebarProps {
   activeView: ViewId;
   onNavigate: (view: ViewId) => void;
-  recordedCount: number;
   clipsBadgeCount?: number;
   storageUsedBytes: number;
   storageCapGb: number;
@@ -36,10 +35,11 @@ interface SidebarProps {
 }
 
 const PRIMARY_NAV: { id: ViewId; label: string; icon: typeof Gamepad2 }[] = [
+  { id: 'account', label: 'Account', icon: User },
   { id: 'library', label: 'Games', icon: Gamepad2 },
   { id: 'clips', label: 'Clips', icon: Scissors },
   { id: 'replay', label: 'Replay', icon: BarChart3 },
-  { id: 'account', label: 'Account & Builds', icon: User },
+  { id: 'builds', label: 'Builds', icon: Layers },
 ];
 
 function formatElapsed(sec: number): string {
@@ -51,7 +51,6 @@ function formatElapsed(sec: number): string {
 export function Sidebar({
   activeView,
   onNavigate,
-  recordedCount,
   clipsBadgeCount = 0,
   storageUsedBytes,
   storageCapGb,
@@ -206,35 +205,6 @@ export function Sidebar({
             );
           })}
         </nav>
-
-        {/* Library shortcut matching reference sidebar */}
-        <div className="flex flex-col gap-1 pt-2">
-          <span className="px-2.5 pb-1 text-[11px] font-medium text-on-surface-variant/80">
-            Your games
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              onNavigate('library');
-              onCloseMobile();
-            }}
-            className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-left transition-colors duration-100 cursor-pointer whitespace-nowrap ${
-              activeView === 'library'
-                ? 'text-on-surface bg-surface-container-low/60'
-                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low/50'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Swords className="w-4 h-4 shrink-0 text-on-surface-variant" aria-hidden="true" />
-              <span className="text-[13px] font-medium truncate">League of Legends</span>
-            </span>
-            {recordedCount > 0 && (
-              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
-                {recordedCount}
-              </span>
-            )}
-          </button>
-        </div>
       </div>
 
       {/* Bottom Stack */}

@@ -1,22 +1,10 @@
-import { useMemo, useState } from 'react';
-import {
-  ExternalLink,
-  Plus,
-  Trash2,
-  User,
-} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronRight, Plus, User, Video } from 'lucide-react';
 import type { RiotSummonerProfile } from '../shared/riotTypes';
-import type { ChampionStat, MatchRecord, RankSnapshot, SavedBuild } from '../types';
+import type { ChampionStat, MatchRecord, RankSnapshot } from '../types';
 import { getSummonerIconUrl, useDDragonVersion } from '../utils/championIcons';
-import {
-  formatGold,
-  getItemName,
-  sumItemGold,
-  useItemCatalog,
-} from '../utils/itemCatalog';
 import { AccountAnalyticsPanels, extractMatchMetrics } from './AccountAnalyticsPanels';
-import { BuildBuilderModal, BuildViewerModal, getSafeBuildUrl } from './BuildModals';
-import { ChampionIcon, ItemIcon } from './ChampionIcon';
+import { ChampionIcon } from './ChampionIcon';
 
 interface AccountBuildsProps {
   latestPlayerIdentity: { gameName: string; tagLine: string } | null;
@@ -24,7 +12,6 @@ interface AccountBuildsProps {
   matches?: MatchRecord[];
   rankSnapshots?: RankSnapshot[];
   championStats: ChampionStat[];
-  savedBuilds: SavedBuild[];
   onLogMatch: (entry: {
     result: 'W' | 'L';
     champion: string;
@@ -33,8 +20,8 @@ interface AccountBuildsProps {
     kills: number;
     mins: number;
   }) => void;
-  onSaveBuild: (build: SavedBuild) => void;
-  onDeleteBuild: (id: number) => void;
+  onOpenReplay: (matchId: string) => void;
+  onOpenGames: () => void;
 }
 
 const TIER_COLORS: Record<string, { primary: string; secondary: string; accent: string }> = {
@@ -90,16 +77,16 @@ export function AccountBuilds({
   matches = [],
   rankSnapshots = [],
   championStats,
-  savedBuilds,
   onLogMatch,
-  onSaveBuild,
-  onDeleteBuild,
+  onOpenReplay,
+  onOpenGames,
 }: AccountBuildsProps) {
   const ddVersion = useDDragonVersion();
-  const { items: itemCatalog, loading: catalogLoading } = useItemCatalog();
   const [iconFailed, setIconFailed] = useState(false);
+  useEffect(() => {
+    setIconFailed(false);
+  }, [summonerProfile?.profileIconId]);
   const [queueFilter, setQueueFilter] = useState<'all' | 'solo' | 'flex'>('all');
-  const [buildFilter, setBuildFilter] = useState('all');
 
   const [logResult, setLogResult] = useState<'W' | 'L'>('W');
   const [logChamp, setLogChamp] = useState('');
@@ -107,9 +94,6 @@ export function AccountBuilds({
   const [logDmg, setLogDmg] = useState('');
   const [logKills, setLogKills] = useState('');
   const [logMins, setLogMins] = useState('');
-
-  const [viewingBuild, setViewingBuild] = useState<SavedBuild | null>(null);
-  const [editingBuild, setEditingBuild] = useState<SavedBuild | null | 'new'>(null);
 
   const filteredStats = useMemo(() => {
     return queueFilter === 'all'
@@ -159,6 +143,14 @@ export function AccountBuilds({
     };
   }, [matches, queueFilter]);
 
+  const recentMatches = useMemo(() => {
+    const filtered =
+      queueFilter === 'all' ? matches : matches.filter((m) => m.queueKey === queueFilter);
+    return [...filtered]
+      .sort((a, b) => (b.gameEndTimestamp ?? 0) - (a.gameEndTimestamp ?? 0))
+      .slice(0, 5);
+  }, [matches, queueFilter]);
+
   const activeTierKey = (
     queueFilter === 'flex'
       ? summonerProfile?.rankedFlex?.tier ?? summonerProfile?.rankedSolo?.tier
@@ -170,17 +162,6 @@ export function AccountBuilds({
       secondary: '#4338ca',
       accent: '#a5b4fc',
     };
-
-  const buildFilterOptions = useMemo(() => {
-    const champs = Array.from(new Set(savedBuilds.map((b) => b.champ)));
-    return ['all', ...champs];
-  }, [savedBuilds]);
-
-  const visibleBuilds = useMemo(() => {
-    return buildFilter === 'all'
-      ? savedBuilds
-      : savedBuilds.filter((b) => b.champ === buildFilter);
-  }, [savedBuilds, buildFilter]);
 
   const handleLogSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -203,7 +184,7 @@ export function AccountBuilds({
 
   return (
     <div className="flex-1 flex flex-col min-w-0">
-      <header className="px-6 py-3.5 border-b border-outline-variant bg-surface flex flex-wrap items-center justify-between gap-4">
+      <header className="px-6 py-3.5 border-b border-outline-variant/45 bg-surface flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-2">
           <User className="w-4 h-4 text-on-surface-variant" aria-hidden="true" />
           <h1 className="font-headline text-[18px] font-semibold text-on-surface">
@@ -212,7 +193,7 @@ export function AccountBuilds({
         </div>
 
         <div
-          className="flex items-center gap-1 p-1 rounded-md bg-surface-container-low border border-outline-variant"
+          className="flex items-center gap-1 p-1 rounded-md bg-surface-container-low border border-outline-variant/45"
           role="group"
           aria-label="Filter account stats by queue"
         >
@@ -243,7 +224,7 @@ export function AccountBuilds({
         {/* Rank-Colored Hero Banner + Vibrant KPI Summary */}
         <section
           aria-label="Account identity and stats"
-          className="relative overflow-hidden p-6 rounded-xl bg-surface-container-lowest border border-outline-variant flex flex-col gap-5"
+          className="relative overflow-hidden p-6 rounded-xl bg-surface-container-lowest border border-outline-variant/45 flex flex-col gap-5"
           style={{
             backgroundImage: `radial-gradient(640px circle at 12% 18%, ${rankPalette.primary}30, transparent 62%), radial-gradient(520px circle at 88% 12%, ${rankPalette.accent}20, transparent 58%)`,
           }}
@@ -372,17 +353,13 @@ export function AccountBuilds({
                   · {summonerProfile.rankedFlex.leaguePoints} LP
                 </span>
               )}
-
-              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
-                Synced: {totals.w}W – {totals.l}L · {totals.wr.toFixed(1)}% WR
-              </span>
             </div>
           </div>
 
           <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-3">
             {/* Vibrant Card 1: Winrate */}
-            <div className="p-4 rounded-lg bg-emerald-500/[0.08] border border-emerald-500/30 flex flex-col gap-1">
-              <span className="text-[12px] font-semibold text-emerald-300">Win Rate</span>
+            <div className="p-4 rounded-lg bg-emerald-500/[0.08] border border-emerald-500/25 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-accent-emerald">Win Rate</span>
               <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
                 {totals.games > 0 ? `${totals.wr.toFixed(1)}%` : '—'}
               </span>
@@ -392,8 +369,8 @@ export function AccountBuilds({
             </div>
 
             {/* Vibrant Card 2: KDA & Kills */}
-            <div className="p-4 rounded-lg bg-sky-500/[0.08] border border-sky-500/30 flex flex-col gap-1">
-              <span className="text-[12px] font-semibold text-sky-300">Avg KDA</span>
+            <div className="p-4 rounded-lg bg-sky-500/[0.08] border border-sky-500/25 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-accent-sky">Avg KDA</span>
               <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
                 {extendedMatchStats
                   ? extendedMatchStats.avgKda.toFixed(2)
@@ -409,8 +386,8 @@ export function AccountBuilds({
             </div>
 
             {/* Vibrant Card 3: CS/min & Gold/min */}
-            <div className="p-4 rounded-lg bg-amber-500/[0.08] border border-amber-500/30 flex flex-col gap-1">
-              <span className="text-[12px] font-semibold text-amber-300">CS/m &amp; Gold/m</span>
+            <div className="p-4 rounded-lg bg-amber-500/[0.08] border border-amber-500/25 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-accent-amber">CS/m &amp; Gold/m</span>
               <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
                 {extendedMatchStats
                   ? extendedMatchStats.avgCs.toFixed(1)
@@ -424,8 +401,8 @@ export function AccountBuilds({
             </div>
 
             {/* Vibrant Card 4: DMG/min & Vision */}
-            <div className="p-4 rounded-lg bg-violet-500/[0.08] border border-violet-500/30 flex flex-col gap-1">
-              <span className="text-[12px] font-semibold text-violet-300">DMG/m &amp; Vision</span>
+            <div className="p-4 rounded-lg bg-violet-500/[0.08] border border-violet-500/25 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-accent-violet">DMG/m &amp; Vision</span>
               <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
                 {extendedMatchStats
                   ? extendedMatchStats.avgDpm
@@ -440,6 +417,92 @@ export function AccountBuilds({
           </div>
         </section>
 
+        {/* Compact Recent Matches Strip */}
+        <section
+          aria-label="Recent matches"
+          className="flex flex-col gap-2.5"
+        >
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <h2 className="font-headline text-[15px] font-semibold text-on-surface">
+              Recent Matches
+            </h2>
+            <button
+              type="button"
+              onClick={onOpenGames}
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span>View All</span>
+              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {recentMatches.length === 0 ? (
+            <div className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[13px] text-on-surface-variant">
+                No matches synced for this queue yet.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenGames}
+                className="px-3 py-1.5 rounded-md bg-surface-container-low border border-outline-variant/45 hover:border-primary text-[12px] font-semibold text-on-surface transition-colors cursor-pointer whitespace-nowrap"
+              >
+                View Games
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {recentMatches.map((m) => {
+                const isWin = m.result === 'Victory';
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onOpenReplay(m.id)}
+                    className="group text-left p-3 rounded-lg bg-surface-container-lowest border border-outline-variant/45 hover:border-primary/60 hover:bg-surface-container-low transition-colors duration-150 flex flex-col gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ChampionIcon
+                          championName={m.champion}
+                          className="w-8 h-8 border border-outline-variant/45 shrink-0"
+                          roundedClass="rounded-md"
+                        />
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-[13px] font-semibold text-on-surface truncate leading-tight">
+                            {m.champion}
+                          </span>
+                          <span
+                            className={`font-mono text-[11px] font-semibold leading-tight ${
+                              isWin ? 'text-win' : 'text-loss'
+                            }`}
+                          >
+                            {isWin ? 'Victory' : 'Defeat'}
+                          </span>
+                        </div>
+                      </div>
+                      {m.vodId && (
+                        <Video
+                          className="w-3.5 h-3.5 text-primary shrink-0"
+                          aria-label="Recording attached"
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-on-surface-variant tabular-nums">
+                      <span className="text-on-surface font-medium">
+                        {m.kills}/{m.deaths}/{m.assists}
+                      </span>
+                      <span>
+                        {m.csPerMin.toFixed(1)} CS/m · {m.timeAgo}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
         {/* Interactive Stats Graph + Stacked Last 20 Games Improvement Panel */}
         <AccountAnalyticsPanels
           matches={matches}
@@ -448,11 +511,10 @@ export function AccountBuilds({
           rankAccentColor={rankPalette.primary}
         />
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left 7 cols */}
-          <section className="lg:col-span-7 flex flex-col gap-4">
-            <div className="rounded-md bg-surface-container-lowest border border-outline-variant overflow-hidden">
-              <div className="px-4 py-3 border-b border-outline-variant flex items-center justify-between">
+        <div className="flex flex-col gap-6">
+          <section className="flex flex-col gap-4">
+            <div className="rounded-md bg-surface-container-lowest border border-outline-variant/45 overflow-hidden">
+              <div className="px-4 py-3 border-b border-outline-variant/45 flex items-center justify-between">
                 <h2 className="font-headline text-[18px] font-semibold text-on-surface">
                   Champion Winrate &amp; Averages
                 </h2>
@@ -469,7 +531,7 @@ export function AccountBuilds({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-outline-variant text-[12px] font-semibold text-on-surface-variant bg-surface-container-low">
+                      <tr className="border-b border-outline-variant/45 text-[12px] font-semibold text-on-surface-variant bg-surface-container-low">
                         <th className="px-4 py-2.5">Champion</th>
                         <th className="px-3 py-2.5">Record</th>
                         <th className="px-3 py-2.5">Winrate</th>
@@ -478,7 +540,7 @@ export function AccountBuilds({
                         <th className="px-4 py-2.5 text-right">Avg Kills</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-outline-variant text-[12px]">
+                    <tbody className="divide-y divide-outline-variant/45 text-[12px]">
                       {filteredStats.map((c) => {
                         const g = c.wins + c.losses;
                         const wr = g ? (c.wins / g) * 100 : 0;
@@ -491,7 +553,7 @@ export function AccountBuilds({
                               <div className="flex items-center gap-2">
                                 <ChampionIcon
                                   championName={c.name}
-                                  className="w-7 h-7 border border-outline-variant"
+                                  className="w-7 h-7 border border-outline-variant/45"
                                 />
                                 <span className="font-semibold text-on-surface">{c.name}</span>
                               </div>
@@ -527,7 +589,7 @@ export function AccountBuilds({
             {/* Log Match Form */}
             <form
               onSubmit={handleLogSubmit}
-              className="p-4 rounded-md bg-surface-container-lowest border border-outline-variant flex flex-col gap-3"
+              className="p-4 rounded-md bg-surface-container-lowest border border-outline-variant/45 flex flex-col gap-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-headline text-[15px] font-semibold text-on-surface">
@@ -604,203 +666,8 @@ export function AccountBuilds({
               </div>
             </form>
           </section>
-
-          {/* Right 5 cols: Saved Builds */}
-          <aside className="lg:col-span-5 rounded-md bg-surface-container-lowest border border-outline-variant p-4 flex flex-col gap-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-baseline gap-2">
-                <h2 className="font-headline text-[18px] font-semibold text-on-surface">
-                  Saved Builds
-                </h2>
-                <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
-                  {savedBuilds.length}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingBuild('new')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-colors text-[12px] font-semibold cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>New Build</span>
-              </button>
-            </div>
-
-            {buildFilterOptions.length > 1 && (
-              <div
-                className="flex flex-wrap items-center gap-1"
-                role="group"
-                aria-label="Filter saved builds by champion"
-              >
-                {buildFilterOptions.map((champ) => (
-                  <button
-                    key={champ}
-                    type="button"
-                    onClick={() => setBuildFilter(champ)}
-                    className={`px-2 py-0.5 rounded font-mono text-[11px] border transition-colors cursor-pointer ${
-                      buildFilter === champ
-                        ? 'bg-surface-container-high text-on-surface border-primary font-medium'
-                        : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant hover:text-on-surface'
-                    }`}
-                  >
-                    {champ === 'all' ? 'All' : champ}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="flex flex-col gap-2">
-              {visibleBuilds.length === 0 ? (
-                <div className="p-6 rounded-md bg-surface-container-low border border-outline-variant text-center flex flex-col items-center gap-2">
-                  <p className="text-[12px] text-on-surface-variant">
-                    No saved builds yet. Create a build with item icons, runes, and gold cost.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setEditingBuild('new')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-surface-container-high border border-outline-variant text-on-surface hover:border-primary text-[12px] font-semibold cursor-pointer transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Create First Build</span>
-                  </button>
-                </div>
-              ) : (
-                visibleBuilds.map((b) => {
-                  const startIds = b.startingItemIds ?? [];
-                  const coreIds = b.coreItemIds ?? [];
-                  const situationalIds = b.situationalItemIds ?? [];
-                  const totalGold =
-                    sumItemGold(startIds, itemCatalog) + sumItemGold(coreIds, itemCatalog);
-                  const previewItems = coreIds.length > 0 ? coreIds : startIds;
-                  const safeUrl = getSafeBuildUrl(b.url);
-
-                  return (
-                    <div
-                      key={b.id}
-                      className="group p-3 rounded-md bg-surface-container-low border border-outline-variant hover:border-primary/60 hover:bg-surface-container hover:-translate-y-0.5 transition-all duration-150 flex items-start justify-between gap-2.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setViewingBuild(b)}
-                        className="flex-1 min-w-0 flex items-start gap-2.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 rounded"
-                      >
-                        <ChampionIcon
-                          championName={b.champ}
-                          className="w-9 h-9 border border-outline-variant shrink-0 group-hover:scale-105 transition-transform duration-150"
-                          roundedClass="rounded-md"
-                        />
-                        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-[13px] font-semibold text-on-surface truncate">
-                                {b.title}
-                              </span>
-                              <span aria-hidden="true" className="text-on-surface-variant text-[11px]">
-                                ·
-                              </span>
-                              <span className="text-[11px] text-on-surface-variant shrink-0">
-                                {b.champ}
-                              </span>
-                            </div>
-                            {totalGold > 0 && (
-                              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums shrink-0">
-                                {formatGold(totalGold)}
-                              </span>
-                            )}
-                          </div>
-
-                          {previewItems.length > 0 ? (
-                            <div className="flex flex-wrap items-center gap-1">
-                              {previewItems.slice(0, 6).map((itemId, idx) => (
-                                <ItemIcon
-                                  key={`${b.id}-${itemId}-${idx}`}
-                                  itemId={itemId}
-                                  label={getItemName(itemId, itemCatalog)}
-                                  className="w-6 h-6"
-                                />
-                              ))}
-                              {situationalIds.length > 0 && (
-                                <span className="font-mono text-[10px] text-on-surface-variant pl-0.5 tabular-nums">
-                                  +{situationalIds.length} flex
-                                </span>
-                              )}
-                            </div>
-                          ) : safeUrl ? (
-                            <span className="font-mono text-[11px] text-on-surface-variant truncate">
-                              {safeUrl}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-on-surface-variant">
-                              Click to add items and notes
-                            </span>
-                          )}
-
-                          {b.runesNote && (
-                            <span className="text-[11px] text-on-surface-variant truncate">
-                              {b.runesNote}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-
-                      <div className="flex items-center gap-1 shrink-0 pt-0.5">
-                        {safeUrl && (
-                          <a
-                            href={safeUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            title="Open source link"
-                            aria-label={`Open source link for ${b.title}`}
-                            className="p-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteBuild(b.id);
-                          }}
-                          title="Delete build"
-                          aria-label={`Delete ${b.title}`}
-                          className="p-1.5 rounded text-on-surface-variant hover:text-error hover:bg-surface-container-high transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </aside>
         </div>
       </main>
-
-      {viewingBuild && (
-        <BuildViewerModal
-          build={viewingBuild}
-          catalog={itemCatalog}
-          onClose={() => setViewingBuild(null)}
-          onEdit={(build) => {
-            setViewingBuild(null);
-            setEditingBuild(build);
-          }}
-          onDelete={onDeleteBuild}
-        />
-      )}
-
-      {editingBuild !== null && (
-        <BuildBuilderModal
-          initialBuild={editingBuild === 'new' ? null : editingBuild}
-          catalog={itemCatalog}
-          catalogLoading={catalogLoading}
-          onClose={() => setEditingBuild(null)}
-          onSave={onSaveBuild}
-        />
-      )}
     </div>
   );
 }
