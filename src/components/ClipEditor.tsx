@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -23,8 +23,17 @@ import {
   X,
 } from 'lucide-react';
 import { DISCORD_CHANNELS } from '../data/mockData';
-import type { EventCategory, LocalVodMeta, MatchRecord, TimelineEvent } from '../types';
+import type { EventCategory, LocalVodMeta, MatchRecord } from '../types';
 import { getStreamUrl } from '../utils/apiClient';
+import {
+  computeLeadInSeekSec,
+  DEFAULT_JUMP_LEAD_IN_SEC,
+  formatClock,
+  formatSignedOffset,
+  resolveAutoSyncOffsetSec,
+  toSyncedTimelineEvents,
+  type SyncedTimelineEvent,
+} from '../utils/timelineSync';
 import { formatBytes, getVodBlob } from '../utils/vodStorage';
 import { ChampionIcon, EventIcon } from './ChampionIcon';
 
@@ -169,10 +178,7 @@ const BASE_CATEGORIES: { key: EventCategory; label: string }[] = [
 ];
 
 function formatSeconds(sec: number): string {
-  const clamped = Math.max(0, Math.floor(sec));
-  const m = String(Math.floor(clamped / 60)).padStart(2, '0');
-  const s = String(clamped % 60).padStart(2, '0');
-  return `${m}:${s}`;
+  return formatClock(sec, false);
 }
 
 export function ClipEditor({
@@ -226,6 +232,7 @@ export function ClipEditor({
   const [activeEventId, setActiveEventId] = useState<string | null>(null);
   const [activeEventLabel, setActiveEventLabel] = useState('Full clip');
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [sending, setSending] = useState(false);
   const [attachVideo, setAttachVideo] = useState(Boolean(activeVod?.nativeFileName));
   const [patchedReel, setPatchedReel] = useState<{
@@ -243,6 +250,10 @@ export function ClipEditor({
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const trimTrackRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef(false);
+  const pendingSeekSecRef = useRef<number | null>(null);
+  const seekRafRef = useRef<number | null>(null);
 
   const clipsAndUnlinked = useMemo(
     () => vods.filter((v) => v.isClip || !v.matchId),
@@ -277,6 +288,7 @@ export function ClipEditor({
     setActiveEventLabel(activeVod ? activeVod.title : match?.events[0]?.label ?? 'Full clip');
     setPatchedReel(null);
     setIsPlaying(false);
+    setIsBuffering(false);
     setAttachVideo(Boolean(activeVod?.nativeFileName));
     if (videoRef.current) {
       videoRef.current.pause();
@@ -288,25 +300,46 @@ export function ClipEditor({
     setChannel(defaultChannel);
   }, [defaultChannel]);
 
+  const autoSync = useMemo(
+    () => resolveAutoSyncOffsetSec(match, activeVod, videoDurationSec),
+    [match, activeVod, videoDurationSec]
+  );
+  const syncOffsetSec = autoSync.offsetSec;
+
   const totalDurationSec =
     videoUrl && videoDurationSec > 0
       ? videoDurationSec
       : activeVod?.durationSec ?? match?.durationSeconds ?? 0;
 
-  const events: TimelineEvent[] = useMemo(() => {
-    return [
-      ...(match?.events ?? []),
-      ...(activeVod?.bookmarks ?? []).map((sec, idx) => ({
-        id: `bm-${activeVod?.id}-${sec}-${idx}`,
-        time: formatSeconds(sec),
-        seconds: sec,
-        pct: Math.min(98, Math.max(2, Math.round((sec / Math.max(1, totalDurationSec)) * 100))),
-        category: 'bookmark' as const,
-        shortLabel: `${formatSeconds(sec)} Mark`,
-        label: `${hotkeyBookmark} highlight mark at ${formatSeconds(sec)}`,
-      })),
-    ].sort((a, b) => a.seconds - b.seconds);
-  }, [match?.events, activeVod?.bookmarks, activeVod?.id, totalDurationSec, hotkeyBookmark]);
+  const events: SyncedTimelineEvent[] = useMemo(() => {
+    const rawMarks = (activeVod?.bookmarks ?? []).map((sec, idx) => ({
+      id: `bm-${activeVod?.id}-${sec}-${idx}`,
+      time: formatSeconds(sec),
+      seconds: sec,
+      pct: Math.min(100, Math.max(0, (sec / Math.max(1, totalDurationSec)) * 100)),
+      category: 'bookmark' as const,
+      shortLabel: `${formatSeconds(sec)} Mark`,
+      label: `${hotkeyBookmark} highlight mark at ${formatSeconds(sec)}`,
+      isVodBookmark: true,
+    }));
+    const synced = toSyncedTimelineEvents(
+      [...(match?.events ?? []), ...rawMarks],
+      syncOffsetSec,
+      totalDurationSec
+    );
+    const dur = Math.max(1, totalDurationSec);
+    return synced.map((ev) => ({
+      ...ev,
+      pct: Math.min(100, Math.max(0, (ev.videoSeconds / dur) * 100)),
+    }));
+  }, [
+    match?.events,
+    activeVod?.bookmarks,
+    activeVod?.id,
+    totalDurationSec,
+    hotkeyBookmark,
+    syncOffsetSec,
+  ]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<EventCategory, number> = {
@@ -329,10 +362,10 @@ export function ClipEditor({
     [events, selectedCategories]
   );
 
-  const inSeconds = Math.round((trimInPct / 100) * totalDurationSec);
-  const outSeconds = Math.round((trimOutPct / 100) * totalDurationSec);
-  const selectedDurationSec = Math.max(0, outSeconds - inSeconds);
-  const playheadSeconds = Math.round((playheadPct / 100) * totalDurationSec);
+  const inSeconds = Math.round(((trimInPct / 100) * totalDurationSec) * 10) / 10;
+  const outSeconds = Math.round(((trimOutPct / 100) * totalDurationSec) * 10) / 10;
+  const selectedDurationSec = Math.max(0, Math.round((outSeconds - inSeconds) * 10) / 10);
+  const playheadSeconds = (playheadPct / 100) * totalDurationSec;
   const totalDurationLabel = formatSeconds(totalDurationSec);
 
   const activeHighlightIndex = matchedEvents.findIndex((e) => e.id === activeEventId);
@@ -408,18 +441,92 @@ export function ClipEditor({
     });
   };
 
-  const handleJumpEvent = (ev: TimelineEvent) => {
+  const handleJumpEvent = (ev: SyncedTimelineEvent) => {
+    const dur = Math.max(1, totalDurationSec);
+    const cueSec = computeLeadInSeekSec(
+      ev.videoSeconds,
+      totalDurationSec,
+      DEFAULT_JUMP_LEAD_IN_SEC
+    );
+    const endSec =
+      totalDurationSec > 0
+        ? Math.min(totalDurationSec, Math.max(cueSec + 5, ev.videoSeconds + 9))
+        : ev.videoSeconds + 9;
+    const cuePct = Math.min(100, Math.max(0, (cueSec / dur) * 100));
+    const endPct = Math.min(100, Math.max(cuePct + 0.5, (endSec / dur) * 100));
+
     setActiveEventId(ev.id);
-    setPlayheadPct(ev.pct);
-    setActiveEventLabel(ev.label);
-    const inVal = Math.max(0, ev.pct - 3);
-    const outVal = Math.min(100, Math.max(inVal + 4, ev.pct + 3));
-    setTrimInPct(inVal);
-    setTrimOutPct(outVal);
+    setPlayheadPct(cuePct);
+    setTrimInPct(cuePct);
+    setTrimOutPct(endPct);
+    setActiveEventLabel(
+      `${ev.shortLabel} · Cue @ ${formatClock(cueSec)} (-${DEFAULT_JUMP_LEAD_IN_SEC}s)`
+    );
     const vid = videoRef.current;
     if (videoUrl && vid && Number.isFinite(vid.duration) && vid.duration > 0) {
-      vid.currentTime = (ev.pct / 100) * vid.duration;
+      vid.currentTime = Math.min(vid.duration, Math.max(0, cueSec));
     }
+  };
+
+  const clientXToTrimPct = useCallback((clientX: number): number | null => {
+    const el = trimTrackRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    return Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100));
+  }, []);
+
+  const scheduleTrimScrub = useCallback(
+    (pct: number) => {
+      setPlayheadPct(pct);
+      const vid = videoRef.current;
+      const dur =
+        vid && Number.isFinite(vid.duration) && vid.duration > 0
+          ? vid.duration
+          : totalDurationSec;
+      const targetSec = (pct / 100) * dur;
+      pendingSeekSecRef.current = targetSec;
+      if (seekRafRef.current !== null) return;
+      seekRafRef.current = window.requestAnimationFrame(() => {
+        seekRafRef.current = null;
+        const sec = pendingSeekSecRef.current;
+        const el = videoRef.current;
+        if (
+          sec !== null &&
+          videoUrl &&
+          el &&
+          Number.isFinite(el.duration) &&
+          el.duration > 0
+        ) {
+          el.currentTime = Math.min(el.duration, Math.max(0, sec));
+        }
+      });
+    },
+    [totalDurationSec, videoUrl]
+  );
+
+  const handleTrimTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    isScrubbingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const pct = clientXToTrimPct(e.clientX);
+    if (pct !== null) scheduleTrimScrub(pct);
+  };
+
+  const handleTrimTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    const pct = clientXToTrimPct(e.clientX);
+    if (pct !== null) scheduleTrimScrub(pct);
+  };
+
+  const handleTrimTrackPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    isScrubbingRef.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const pct = clientXToTrimPct(e.clientX);
+    if (pct !== null) scheduleTrimScrub(pct);
   };
 
   const handleStepClip = (delta: number) => {
@@ -841,14 +948,36 @@ export function ClipEditor({
                     <video
                       ref={videoRef}
                       src={videoUrl}
+                      preload="auto"
                       playsInline
                       onLoadedMetadata={(e) => {
                         setVideoError(null);
+                        setIsBuffering(false);
                         const d = e.currentTarget.duration;
                         if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
                       }}
+                      onWaiting={() => setIsBuffering(true)}
+                      onSeeking={() => setIsBuffering(true)}
+                      onCanPlay={() => setIsBuffering(false)}
+                      onSeeked={() => {
+                        setIsBuffering(false);
+                        const v = videoRef.current;
+                        if (
+                          v &&
+                          !isScrubbingRef.current &&
+                          Number.isFinite(v.duration) &&
+                          v.duration > 0
+                        ) {
+                          setPlayheadPct((v.currentTime / v.duration) * 100);
+                        }
+                      }}
+                      onPlaying={() => {
+                        setIsPlaying(true);
+                        setIsBuffering(false);
+                      }}
                       onError={(e) => {
                         setIsPlaying(false);
+                        setIsBuffering(false);
                         const err = e.currentTarget.error;
                         const detail = err?.message?.trim() ? ` (${err.message.trim()})` : '';
                         let reason = `Could not decode this clip in WebView2 (unsupported codec such as HEVC/AV1 or incomplete container)${detail}.`;
@@ -865,7 +994,13 @@ export function ClipEditor({
                       }}
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
-                        if (!Number.isFinite(v.duration) || v.duration <= 0) return;
+                        if (
+                          isScrubbingRef.current ||
+                          !Number.isFinite(v.duration) ||
+                          v.duration <= 0
+                        ) {
+                          return;
+                        }
                         const pct = (v.currentTime / v.duration) * 100;
                         setPlayheadPct(pct);
                         if (trimOutPct < 99.8 && pct >= trimOutPct) {
@@ -878,7 +1013,13 @@ export function ClipEditor({
                       onClick={() => void handleTogglePlay()}
                       className="w-full h-full object-contain bg-black cursor-pointer"
                     />
-                    {!isPlaying && (
+                    {isBuffering && (
+                      <div className="absolute top-3 left-3 px-2.5 py-1 rounded bg-surface-dim/90 border border-outline-variant/60 text-on-surface font-mono text-[11px] flex items-center gap-1.5 backdrop-blur-sm pointer-events-none">
+                        <Loader2 className="w-3 h-3 animate-spin text-primary" aria-hidden="true" />
+                        <span>Seeking…</span>
+                      </div>
+                    )}
+                    {!isPlaying && !isBuffering && (
                       <button
                         type="button"
                         onClick={() => void handleTogglePlay()}
@@ -951,14 +1092,21 @@ export function ClipEditor({
                 </div>
               </div>
 
-              {/* Event Strip + Purple-Bordered Trim Timeline + Controls */}
+              {/* Event Strip + Trim Timeline + Controls */}
               <div className="p-4 border-t border-outline-variant/45 flex flex-col gap-3">
-                {/* Purple-Bordered Trim Range Track */}
+                {/* Interactive Trim & Precision Scrub Track */}
                 <div
-                  className="relative h-14 rounded-md bg-surface-container-low border border-outline-variant/45 flex items-center px-3"
+                  className="relative h-14 rounded-md bg-surface-container-low border border-outline-variant/45 flex items-center px-3 select-none"
                   aria-label="Clip trim timeline"
                 >
-                  <div className="w-full h-8 rounded bg-surface-container relative">
+                  <div
+                    ref={trimTrackRef}
+                    onPointerDown={handleTrimTrackPointerDown}
+                    onPointerMove={handleTrimTrackPointerMove}
+                    onPointerUp={handleTrimTrackPointerUp}
+                    onPointerCancel={handleTrimTrackPointerUp}
+                    className="w-full h-8 rounded bg-surface-container relative cursor-pointer touch-none"
+                  >
                     <div
                       className="absolute top-0 bottom-0 bg-primary-tint/80 border-x-4 border-primary-container rounded-sm pointer-events-none"
                       style={{
@@ -983,7 +1131,7 @@ export function ClipEditor({
                         <button
                           key={ev.id}
                           type="button"
-                          title={`${ev.shortLabel} — ${ev.label}`}
+                          title={`${ev.shortLabel} — ${ev.label} (Cue -${DEFAULT_JUMP_LEAD_IN_SEC}s)`}
                           onClick={() => handleJumpEvent(ev)}
                           className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full border flex items-center justify-center hover:scale-110 transition-all cursor-pointer z-20 ${badgeColor} ${
                             isMatch ? 'opacity-100' : 'opacity-25'
@@ -1046,6 +1194,11 @@ export function ClipEditor({
                   )}
 
                   <div className="flex items-center gap-2">
+                    {match && activeVod && (
+                      <span className="font-mono text-[10.5px] text-on-surface-variant tabular-nums">
+                        Sync {formatSignedOffset(syncOffsetSec)} · {autoSync.label}
+                      </span>
+                    )}
                     <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
                       {formatSeconds(inSeconds)} to {formatSeconds(outSeconds)} (
                       {formatSeconds(selectedDurationSec)})
@@ -1238,12 +1391,19 @@ export function ClipEditor({
                               {ev.label}
                             </span>
                             <span className="font-mono text-[10px] text-on-surface-variant tabular-nums">
-                              at {ev.time}
+                              Game {ev.time} · Cue{' '}
+                              {formatClock(
+                                computeLeadInSeekSec(
+                                  ev.videoSeconds,
+                                  totalDurationSec,
+                                  DEFAULT_JUMP_LEAD_IN_SEC
+                                )
+                              )}
                             </span>
                           </div>
                         </div>
                         <span className="font-mono text-[11px] text-on-surface-variant tabular-nums shrink-0">
-                          0:08
+                          -{DEFAULT_JUMP_LEAD_IN_SEC}s
                         </span>
                       </button>
                     );

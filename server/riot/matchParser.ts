@@ -293,6 +293,9 @@ export function parseRiotMatchData(
     queueShort: queueMeta.short,
     gameDurationSec: durationSec,
     gameDurationLabel: formatDuration(durationSec),
+    gameStartTimestamp:
+      info.gameStartTimestamp ??
+      (info.gameEndTimestamp ? info.gameEndTimestamp - durationSec * 1000 : undefined),
     gameEndTimestamp: info.gameEndTimestamp ?? Date.now(),
     patch: normalizePatch(info.gameVersion),
     gameName: account.gameName,

@@ -154,6 +154,11 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
     result: parsed.result,
     timeAgo: formatTimeAgo(parsed.gameEndTimestamp),
     recordedDate: dateLabel,
+    gameStartTimestamp:
+      parsed.gameStartTimestamp ??
+      (parsed.gameEndTimestamp && parsed.gameDurationSec
+        ? parsed.gameEndTimestamp - parsed.gameDurationSec * 1000
+        : undefined),
     gameEndTimestamp: parsed.gameEndTimestamp,
     patch: parsed.patch,
     duration: parsed.gameDurationLabel,
@@ -197,33 +202,40 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
     events:
       parsed.timelineEvents && parsed.timelineEvents.length > 0
         ? parsed.timelineEvents.map((ev) => {
-            const totalMin = Math.floor(ev.seconds / 60);
-            const remSec = Math.floor(ev.seconds % 60);
+            const exactSec = ev.timestampMs > 0 ? ev.timestampMs / 1000 : ev.seconds;
+            const totalMin = Math.floor(exactSec / 60);
+            const remSec = Math.floor(exactSec % 60);
+            const pct = Math.min(
+              100,
+              Math.max(0, (exactSec / Math.max(1, parsed.gameDurationSec)) * 100)
+            );
             return {
               id: ev.id,
               time: `${String(totalMin).padStart(2, '0')}:${String(remSec).padStart(2, '0')}`,
-              seconds: ev.seconds,
-              pct: Math.min(
-                98,
-                Math.max(2, Math.round((ev.seconds / Math.max(1, parsed.gameDurationSec)) * 100))
-              ),
+              seconds: exactSec,
+              timestampMs: ev.timestampMs,
+              pct,
               category: ev.category,
               shortLabel: ev.shortLabel,
               label: ev.label,
             };
           })
-        : parsed.timelineCsComparison.map((pt) => ({
-            id: `${parsed.matchId}-cs-${pt.minute}`,
-            time: `${String(pt.minute).padStart(2, '0')}:00`,
-            seconds: pt.minute * 60,
-            pct: Math.min(
-              95,
-              Math.max(5, Math.round((pt.minute / Math.max(1, parsed.gameDurationSec / 60)) * 100))
-            ),
-            category: 'bookmark' as const,
-            shortLabel: `${String(pt.minute).padStart(2, '0')}:00 CS`,
-            label: `${pt.minute}m CS: ${pt.playerCs} vs ${pt.opponentCs} (${pt.diff >= 0 ? '+' : ''}${pt.diff})`,
-          })),
+        : parsed.timelineCsComparison.map((pt) => {
+            const exactSec = pt.minute * 60;
+            return {
+              id: `${parsed.matchId}-cs-${pt.minute}`,
+              time: `${String(pt.minute).padStart(2, '0')}:00`,
+              seconds: exactSec,
+              timestampMs: exactSec * 1000,
+              pct: Math.min(
+                100,
+                Math.max(0, (exactSec / Math.max(1, parsed.gameDurationSec)) * 100)
+              ),
+              category: 'bookmark' as const,
+              shortLabel: `${String(pt.minute).padStart(2, '0')}:00 CS`,
+              label: `${pt.minute}m CS: ${pt.playerCs} vs ${pt.opponentCs} (${pt.diff >= 0 ? '+' : ''}${pt.diff})`,
+            };
+          }),
     blueTeam,
     redTeam,
     matchup: [

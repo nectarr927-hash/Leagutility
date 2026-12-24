@@ -29,12 +29,14 @@ import type {
   ObsStatusSnapshot,
   RankSnapshot,
   SavedBuild,
+  SyncSource,
   ViewId,
 } from './types';
 import { apiFetch, getStreamUrl } from './utils/apiClient';
 import { adaptParsedRiotMatch } from './utils/riotAdapter';
 import { fetchLatestDDragonVersion } from './utils/championIcons';
 import { startScreenCapture, type ActiveCaptureSession } from './utils/screenRecorder';
+import { formatSignedOffset } from './utils/timelineSync';
 import {
   playBookmarkCue,
   playRecordStartCue,
@@ -202,7 +204,16 @@ export default function App() {
 
   const [idbVods, setIdbVods] = useState<LocalVodMeta[]>([]);
   const [nativeVodOverrides, setNativeVodOverrides] = useState<
-    Record<string, { matchId?: string; pinned?: boolean; bookmarks?: number[] }>
+    Record<
+      string,
+      {
+        matchId?: string;
+        pinned?: boolean;
+        bookmarks?: number[];
+        syncOffsetSec?: number;
+        syncSource?: SyncSource;
+      }
+    >
   >(() => loadStorage('leagutility_native_vod_overrides', {}));
   const [workerStatus, setWorkerStatus] = useState<WorkerStatus | null>(null);
   const [obsStatus, setObsStatus] = useState<ObsStatusSnapshot | null>(null);
@@ -404,6 +415,17 @@ export default function App() {
         champion: file.champion ?? undefined,
         kda: file.kda ?? undefined,
         result: file.result ?? undefined,
+        syncOffsetSec:
+          typeof override?.syncOffsetSec === 'number'
+            ? override.syncOffsetSec
+            : typeof file.syncOffsetSec === 'number'
+              ? file.syncOffsetSec
+              : undefined,
+        syncSource: override?.syncSource ?? file.syncSource ?? undefined,
+        recordingStartMs:
+          typeof file.recordingStartMs === 'number' ? file.recordingStartMs : undefined,
+        captureGameTimeSec:
+          typeof file.captureGameTimeSec === 'number' ? file.captureGameTimeSec : undefined,
       };
     });
   }, [obsFiles, nativeVodOverrides, settings.resolution, settings.fps]);
@@ -1659,6 +1681,78 @@ export default function App() {
     [vods, settings.hotkeyBookmark, showToast]
   );
 
+  const handleUpdateVodSync = useCallback(
+    (
+      vodId: string,
+      syncOffsetSec: number | undefined,
+      syncSource: SyncSource,
+      silent = false
+    ) => {
+      const target = vods.find((v) => v.id === vodId);
+      if (!target) return;
+      const cleanOffset =
+        typeof syncOffsetSec === 'number' && Number.isFinite(syncOffsetSec)
+          ? Math.round(syncOffsetSec * 100) / 100
+          : undefined;
+
+      if (target.nativeFileName) {
+        setNativeVodOverrides((prev) => ({
+          ...prev,
+          [vodId]: {
+            ...prev[vodId],
+            syncOffsetSec: cleanOffset,
+            syncSource,
+          },
+        }));
+        const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+        if (typeof cleanOffset === 'number') {
+          void apiFetch('/api/recorder/obs-file/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: target.nativeFileName,
+              syncOffsetSec: cleanOffset,
+              syncSource,
+              matchId: target.matchId,
+              dir: targetDir.trim() || undefined,
+            }),
+          }).catch(() => {
+            // Keep local override even if backend route is unavailable
+          });
+        }
+        if (!silent) {
+          showToast(
+            typeof cleanOffset === 'number'
+              ? `Timeline synced (${formatSignedOffset(cleanOffset)})`
+              : 'Reset timeline sync to automatic detection'
+          );
+        }
+        return;
+      }
+
+      const updated: LocalVodMeta = {
+        ...target,
+        syncOffsetSec: cleanOffset,
+        syncSource,
+      };
+      void updateVodMeta(updated)
+        .then(() => {
+          setIdbVods((prev) => prev.map((v) => (v.id === vodId ? updated : v)));
+          if (!silent) {
+            showToast(
+              typeof cleanOffset === 'number'
+                ? `Timeline synced (${formatSignedOffset(cleanOffset)})`
+                : 'Reset timeline sync to automatic detection'
+            );
+          }
+        })
+        .catch(() => {
+          if (!silent) showToast('Could not save timeline calibration.');
+        });
+    },
+    [vods, settings.obsOutputDir, desktopConfig?.obsOutputDir, showToast]
+  );
+
   const handleBookmarkHotkey = useCallback(() => {
     if (obsStatus?.available && obsStatus.replayBufferActive) {
       void handleSaveReplayClip();
@@ -1820,6 +1914,7 @@ export default function App() {
           fps,
           matchId: targetMatchId,
           bookmarks: capturedBookmarks.length > 0 ? capturedBookmarks : undefined,
+          recordingStartMs: Math.round(now - result.durationSec * 1000),
         };
 
         void saveVod(meta, result.blob)
@@ -2860,6 +2955,7 @@ export default function App() {
             onAddNote={handleAddNote}
             onDeleteNote={handleDeleteNote}
             onAddVodBookmark={handleAddVodBookmark}
+            onUpdateVodSync={handleUpdateVodSync}
             onSaveBuildFromMatch={handleSaveBuildFromMatch}
             autoClipping={autoClipping}
             onAutoClipMatch={handleAutoClipMatch}

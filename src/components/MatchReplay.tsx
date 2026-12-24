@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
   BookmarkPlus,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
   Download,
   FilePlus2,
   Film,
@@ -12,6 +15,7 @@ import {
   Loader2,
   Pause,
   Play,
+  RotateCcw,
   Scissors,
   Send,
   Sparkles,
@@ -19,15 +23,29 @@ import {
   Video,
   Wrench,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
   GraphMetricKey,
   LocalVodMeta,
   MatchNote,
   MatchRecord,
-  TimelineEvent,
+  SyncSource,
 } from '../types';
 import { getItemName, useItemCatalog } from '../utils/itemCatalog';
+import {
+  buildSwimlaneClusters,
+  computeLeadInSeekSec,
+  DEFAULT_JUMP_LEAD_IN_SEC,
+  formatClock,
+  formatSignedOffset,
+  resolveAutoSyncOffsetSec,
+  toSyncedTimelineEvents,
+  type SwimlaneId,
+  type SyncedTimelineEvent,
+  type TimelineCluster,
+} from '../utils/timelineSync';
 import { formatBytes } from '../utils/vodStorage';
 import { ChampionIcon, EventIcon, ItemIcon } from './ChampionIcon';
 import { ScoreRing } from './ScoreRing';
@@ -51,6 +69,12 @@ interface MatchReplayProps {
   onAddNote: (matchId: string, eventKey: string, text: string) => void;
   onDeleteNote: (noteId: number) => void;
   onAddVodBookmark: (vodId: string, seconds: number) => void;
+  onUpdateVodSync?: (
+    vodId: string,
+    syncOffsetSec: number | undefined,
+    syncSource: SyncSource,
+    silent?: boolean
+  ) => void;
   onSaveBuildFromMatch?: (match: MatchRecord) => void;
   autoClipping?: boolean;
   onAutoClipMatch?: (match: MatchRecord, vod: LocalVodMeta) => Promise<void>;
@@ -72,11 +96,17 @@ const GRAPH_METRICS: {
   { key: 'apm', label: 'APM', shortLabel: 'APM', description: 'Actions per minute' },
 ];
 
+const ZOOM_PRESETS = [1, 2, 4, 8] as const;
+
+const SWIMLANES: { id: SwimlaneId; label: string; emptyHint: string }[] = [
+  { id: 'kills', label: 'Kills', emptyHint: 'No kills or assists' },
+  { id: 'deaths', label: 'Deaths', emptyHint: 'Zero deaths' },
+  { id: 'objectives', label: 'Obj', emptyHint: 'No objectives' },
+  { id: 'marks', label: 'Marks', emptyHint: 'No bookmark marks' },
+];
+
 function formatSeconds(sec: number): string {
-  const clamped = Math.max(0, Math.floor(sec));
-  const m = String(Math.floor(clamped / 60)).padStart(2, '0');
-  const s = String(clamped % 60).padStart(2, '0');
-  return `${m}:${s}`;
+  return formatClock(sec, false);
 }
 
 function parseDamageValue(raw: string): number {
@@ -109,6 +139,7 @@ export function MatchReplay({
   onAddNote,
   onDeleteNote,
   onAddVodBookmark,
+  onUpdateVodSync,
   onSaveBuildFromMatch,
   autoClipping,
   onAutoClipMatch,
@@ -118,9 +149,11 @@ export function MatchReplay({
   hotkeyBookmark = 'F9',
 }: MatchReplayProps) {
   const { items: itemCatalog } = useItemCatalog();
-  const [scrubberPct, setScrubberPct] = useState(0);
+  const [currentTimeSec, setCurrentTimeSec] = useState(0);
+  const [activeEventId, setActiveEventId] = useState<string | null>(null);
   const [activeEventLabel, setActiveEventLabel] = useState('Ready');
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [videoDurationSec, setVideoDurationSec] = useState<number>(0);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [graphMetric, setGraphMetric] = useState<GraphMetricKey>('gold');
@@ -134,19 +167,36 @@ export function MatchReplay({
   const [noteEventKey, setNoteEventKey] = useState('Game');
   const [noteText, setNoteText] = useState('');
 
+  // Zoom, Pan, Clustering & Precision Scrubbing state
+  const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [panStartSec, setPanStartSec] = useState<number>(0);
+  const [trackWidthPx, setTrackWidthPx] = useState<number>(760);
+  const [openClusterId, setOpenClusterId] = useState<string | null>(null);
+  const [hoverTrackSec, setHoverTrackSec] = useState<number | null>(null);
+  const [hoverTrackPct, setHoverTrackPct] = useState<number | null>(null);
+
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const metricMenuRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef(false);
+  const pendingSeekSecRef = useRef<number | null>(null);
+  const seekRafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setScrubberPct(0);
+    setCurrentTimeSec(0);
     setVideoDurationSec(activeVod?.durationSec ?? 0);
     setVideoError(null);
     setIsPlaying(false);
+    setIsBuffering(false);
     setGraphMetric('gold');
     setMetricMenuOpen(false);
     setNoteEventKey('Game');
+    setZoomLevel(1);
+    setPanStartSec(0);
+    setOpenClusterId(null);
+    setActiveEventId(match?.events[0]?.id ?? null);
     setActiveEventLabel(
       match?.events[0]?.label ?? (activeVod ? activeVod.title : 'Ready')
     );
@@ -156,38 +206,144 @@ export function MatchReplay({
     }
   }, [match?.id, activeVod?.id, videoUrl]);
 
+  // Measure timeline width accurately for dynamic proximity clustering
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const updateWidth = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setTrackWidthPx(w);
+    };
+    updateWidth();
+    const observer = new ResizeObserver(() => updateWidth());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [match?.id, activeVod?.id]);
+
+  // Close dropdowns/popovers on outside click
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (metricMenuRef.current && !metricMenuRef.current.contains(e.target as Node)) {
         setMetricMenuOpen(false);
+      }
+      if (
+        timelineContainerRef.current &&
+        !timelineContainerRef.current.contains(e.target as Node)
+      ) {
+        setOpenClusterId(null);
       }
     };
     window.addEventListener('mousedown', onPointerDown);
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, []);
 
+  // High-frequency smooth playhead updates via rAF while playing real HTML5 video
+  useEffect(() => {
+    if (!isPlaying || !videoUrl) return;
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !isScrubbingRef.current && Number.isFinite(vid.currentTime)) {
+        setCurrentTimeSec(vid.currentTime);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, videoUrl]);
+
+  const autoSync = useMemo(
+    () => resolveAutoSyncOffsetSec(match, activeVod, videoDurationSec),
+    [match, activeVod, videoDurationSec]
+  );
+  const syncOffsetSec = autoSync.offsetSec;
+
+  const effectiveDurationSec = useMemo(() => {
+    if (videoUrl && videoDurationSec > 0) return videoDurationSec;
+    if (activeVod?.durationSec && activeVod.durationSec > 0) return activeVod.durationSec;
+    if (match?.durationSeconds && match.durationSeconds > 0) {
+      return match.durationSeconds + Math.max(0, syncOffsetSec);
+    }
+    return 0;
+  }, [videoUrl, videoDurationSec, activeVod?.durationSec, match?.durationSeconds, syncOffsetSec]);
+
   // Fallback timer only if no real video element is loaded (telemetry-only replay browsing)
   useEffect(() => {
-    if (!isPlaying || videoUrl) return;
+    if (!isPlaying || videoUrl || effectiveDurationSec <= 0) return;
     const id = window.setInterval(() => {
-      setScrubberPct((prev) => {
-        if (prev >= 100) {
+      setCurrentTimeSec((prev) => {
+        const next = prev + 0.1;
+        if (next >= effectiveDurationSec) {
           setIsPlaying(false);
-          return 100;
+          return effectiveDurationSec;
         }
-        return Number((prev + 0.35).toFixed(2));
+        return next;
       });
     }, 100);
     return () => window.clearInterval(id);
-  }, [isPlaying, videoUrl]);
+  }, [isPlaying, videoUrl, effectiveDurationSec]);
 
-  const effectiveDurationSec =
-    videoUrl && videoDurationSec > 0
-      ? videoDurationSec
-      : activeVod?.durationSec ?? match?.durationSeconds ?? 0;
+  // Viewport calculation for zoomed timeline [viewStartSec, viewEndSec]
+  const viewSpanSec = useMemo(() => {
+    if (effectiveDurationSec <= 0) return 1;
+    return Math.max(10, effectiveDurationSec / Math.max(1, zoomLevel));
+  }, [effectiveDurationSec, zoomLevel]);
 
-  const currentSeconds = Math.round((scrubberPct / 100) * effectiveDurationSec);
-  const durationLabel = formatSeconds(effectiveDurationSec);
+  const viewStartSec = useMemo(() => {
+    if (zoomLevel <= 1 || effectiveDurationSec <= viewSpanSec) return 0;
+    return Math.min(Math.max(0, panStartSec), effectiveDurationSec - viewSpanSec);
+  }, [zoomLevel, effectiveDurationSec, viewSpanSec, panStartSec]);
+
+  const viewEndSec = useMemo(
+    () => Math.min(effectiveDurationSec || viewSpanSec, viewStartSec + viewSpanSec),
+    [effectiveDurationSec, viewSpanSec, viewStartSec]
+  );
+
+  const rawEvents = useMemo(() => {
+    const base = match?.events ?? [];
+    const marks = (activeVod?.bookmarks ?? []).map((sec, idx) => ({
+      id: `bm-${activeVod?.id}-${sec}-${idx}`,
+      time: formatSeconds(sec),
+      seconds: sec,
+      pct: Math.min(100, Math.max(0, (sec / Math.max(1, effectiveDurationSec)) * 100)),
+      category: 'bookmark' as const,
+      shortLabel: `${formatSeconds(sec)} Mark`,
+      label: `${hotkeyBookmark} highlight mark at ${formatSeconds(sec)}`,
+      isVodBookmark: true,
+    }));
+    return [...base, ...marks];
+  }, [match?.events, activeVod?.bookmarks, activeVod?.id, effectiveDurationSec, hotkeyBookmark]);
+
+  const syncedEvents = useMemo(
+    () => toSyncedTimelineEvents(rawEvents, syncOffsetSec, effectiveDurationSec),
+    [rawEvents, syncOffsetSec, effectiveDurationSec]
+  );
+
+  const swimlaneClusters = useMemo(
+    () => buildSwimlaneClusters(syncedEvents, viewStartSec, viewEndSec, trackWidthPx, 22),
+    [syncedEvents, viewStartSec, viewEndSec, trackWidthPx]
+  );
+
+  const filteredEvents = useMemo(() => {
+    return syncedEvents.filter((ev) => {
+      if (eventFilter === 'all') return true;
+      if (eventFilter === 'kills') return ev.category === 'kills';
+      if (eventFilter === 'deaths') return ev.category === 'deaths';
+      if (eventFilter === 'marks') return ev.category === 'bookmark';
+      return (
+        ev.category === 'baron' ||
+        ev.category === 'dragon' ||
+        ev.category === 'herald' ||
+        ev.category === 'grubs'
+      );
+    });
+  }, [syncedEvents, eventFilter]);
+
+  const activeRiotEvent = useMemo(() => {
+    const selected = syncedEvents.find((e) => e.id === activeEventId && !e.isVodBookmark);
+    if (selected) return selected;
+    return syncedEvents.find((e) => !e.isVodBookmark) ?? null;
+  }, [syncedEvents, activeEventId]);
 
   const matchNotes = useMemo(
     () => (match ? notes.filter((n) => n.matchId === match.id) : []),
@@ -199,6 +355,252 @@ export function MatchReplay({
     const vals = [...match.blueTeam, ...match.redTeam].map((p) => parseDamageValue(p.damage));
     return Math.max(1, ...vals);
   }, [match]);
+
+  const seekToSeconds = useCallback(
+    (targetSec: number, centerPanIfOffscreen = false) => {
+      const clamped = Math.min(
+        effectiveDurationSec > 0 ? effectiveDurationSec : Number.POSITIVE_INFINITY,
+        Math.max(0, targetSec)
+      );
+      setCurrentTimeSec(clamped);
+      const vid = videoRef.current;
+      if (videoUrl && vid && Number.isFinite(vid.duration) && vid.duration > 0) {
+        vid.currentTime = Math.min(vid.duration, Math.max(0, clamped));
+      }
+      if (centerPanIfOffscreen && zoomLevel > 1 && effectiveDurationSec > viewSpanSec) {
+        const margin = viewSpanSec * 0.08;
+        if (clamped < viewStartSec + margin || clamped > viewEndSec - margin) {
+          const nextStart = Math.min(
+            Math.max(0, clamped - viewSpanSec * 0.35),
+            effectiveDurationSec - viewSpanSec
+          );
+          setPanStartSec(nextStart);
+        }
+      }
+    },
+    [effectiveDurationSec, videoUrl, zoomLevel, viewSpanSec, viewStartSec, viewEndSec]
+  );
+
+  const handleTogglePlay = useCallback(async () => {
+    const vid = videoRef.current;
+    if (videoUrl && vid) {
+      if (vid.paused) {
+        try {
+          await vid.play();
+          setIsPlaying(true);
+        } catch {
+          setIsPlaying(false);
+        }
+      } else {
+        vid.pause();
+        setIsPlaying(false);
+      }
+      return;
+    }
+    setIsPlaying((p) => !p);
+  }, [videoUrl]);
+
+  const handleJumpToEvent = useCallback(
+    (ev: SyncedTimelineEvent) => {
+      const cueSec = computeLeadInSeekSec(
+        ev.videoSeconds,
+        effectiveDurationSec,
+        DEFAULT_JUMP_LEAD_IN_SEC
+      );
+      seekToSeconds(cueSec, true);
+      setActiveEventId(ev.id);
+      setOpenClusterId(null);
+      setActiveEventLabel(
+        `${ev.shortLabel} · Cue @ ${formatClock(cueSec)} (-${DEFAULT_JUMP_LEAD_IN_SEC}s)`
+      );
+    },
+    [effectiveDurationSec, seekToSeconds]
+  );
+
+  const handleSyncToEvent = useCallback(
+    (ev: SyncedTimelineEvent) => {
+      if (!activeVod || !onUpdateVodSync || ev.isVodBookmark) return;
+      const newOffset = currentTimeSec - ev.gameSeconds;
+      onUpdateVodSync(activeVod.id, newOffset, 'manual', false);
+      setActiveEventId(ev.id);
+      setOpenClusterId(null);
+      setActiveEventLabel(
+        `Calibrated to ${ev.shortLabel} (${formatSignedOffset(newOffset)})`
+      );
+    },
+    [activeVod, onUpdateVodSync, currentTimeSec]
+  );
+
+  const handleNudgeSync = useCallback(
+    (deltaSec: number) => {
+      if (!activeVod || !onUpdateVodSync) return;
+      const next = Math.round((syncOffsetSec + deltaSec) * 100) / 100;
+      onUpdateVodSync(activeVod.id, next, 'manual', true);
+      seekToSeconds(Math.max(0, currentTimeSec + deltaSec));
+    },
+    [activeVod, onUpdateVodSync, syncOffsetSec, currentTimeSec, seekToSeconds]
+  );
+
+  const handleResetAutoSync = useCallback(() => {
+    if (!activeVod || !onUpdateVodSync) return;
+    const autoFresh = resolveAutoSyncOffsetSec(match, activeVod, videoDurationSec, true);
+    onUpdateVodSync(activeVod.id, autoFresh.offsetSec, autoFresh.source, false);
+  }, [activeVod, onUpdateVodSync, match, videoDurationSec]);
+
+  const handleApplyZoom = useCallback(
+    (nextZoom: number, anchorSec = currentTimeSec) => {
+      const clampedZoom = Math.min(8, Math.max(1, nextZoom));
+      setZoomLevel(clampedZoom);
+      if (clampedZoom <= 1 || effectiveDurationSec <= 0) {
+        setPanStartSec(0);
+        return;
+      }
+      const nextSpan = Math.max(10, effectiveDurationSec / clampedZoom);
+      const fracInView =
+        viewSpanSec > 0 ? Math.min(1, Math.max(0, (anchorSec - viewStartSec) / viewSpanSec)) : 0.5;
+      const nextStart = Math.min(
+        Math.max(0, anchorSec - fracInView * nextSpan),
+        Math.max(0, effectiveDurationSec - nextSpan)
+      );
+      setPanStartSec(nextStart);
+    },
+    [currentTimeSec, effectiveDurationSec, viewSpanSec, viewStartSec]
+  );
+
+  // Replay keyboard shortcuts (Space play/pause, arrows seek, [ / ] jump prev/next moment)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isInput) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 5;
+        seekToSeconds(currentTimeSec - step, true);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 5;
+        seekToSeconds(currentTimeSec + step, true);
+      } else if (e.key === '[' && filteredEvents.length > 0) {
+        e.preventDefault();
+        const prev = [...filteredEvents]
+          .reverse()
+          .find((ev) => ev.videoSeconds < currentTimeSec + 4);
+        handleJumpToEvent(prev ?? filteredEvents[filteredEvents.length - 1]);
+      } else if (e.key === ']' && filteredEvents.length > 0) {
+        e.preventDefault();
+        const next = filteredEvents.find((ev) => ev.videoSeconds > currentTimeSec + 7);
+        handleJumpToEvent(next ?? filteredEvents[0]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleTogglePlay, seekToSeconds, currentTimeSec, filteredEvents, handleJumpToEvent]);
+
+  const clientXToTimeline = useCallback(
+    (clientX: number): { sec: number; pctInView: number } | null => {
+      const el = trackRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return null;
+      const pctInView = Math.min(100, Math.max(0, ((clientX - rect.left) / rect.width) * 100));
+      const sec = viewStartSec + (pctInView / 100) * viewSpanSec;
+      return {
+        sec: Math.min(effectiveDurationSec > 0 ? effectiveDurationSec : sec, Math.max(0, sec)),
+        pctInView,
+      };
+    },
+    [viewStartSec, viewSpanSec, effectiveDurationSec]
+  );
+
+  const scheduleScrubSeek = useCallback(
+    (sec: number) => {
+      setCurrentTimeSec(sec);
+      pendingSeekSecRef.current = sec;
+      if (seekRafRef.current !== null) return;
+      seekRafRef.current = window.requestAnimationFrame(() => {
+        seekRafRef.current = null;
+        const target = pendingSeekSecRef.current;
+        if (target === null) return;
+        const vid = videoRef.current;
+        if (videoUrl && vid && Number.isFinite(vid.duration) && vid.duration > 0) {
+          vid.currentTime = Math.min(vid.duration, Math.max(0, target));
+        }
+      });
+    },
+    [videoUrl]
+  );
+
+  const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    isScrubbingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const pt = clientXToTimeline(e.clientX);
+    if (!pt) return;
+    setHoverTrackSec(pt.sec);
+    setHoverTrackPct(pt.pctInView);
+    scheduleScrubSeek(pt.sec);
+  };
+
+  const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pt = clientXToTimeline(e.clientX);
+    if (!pt) return;
+    setHoverTrackSec(pt.sec);
+    setHoverTrackPct(pt.pctInView);
+    if (isScrubbingRef.current) {
+      scheduleScrubSeek(pt.sec);
+    }
+  };
+
+  const handleTrackPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    isScrubbingRef.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const pt = clientXToTimeline(e.clientX);
+    if (pt) {
+      seekToSeconds(pt.sec);
+      const nearest = syncedEvents.reduce<SyncedTimelineEvent | null>((best, ev) => {
+        if (!best) return ev;
+        return Math.abs(ev.videoSeconds - pt.sec) < Math.abs(best.videoSeconds - pt.sec)
+          ? ev
+          : best;
+      }, null);
+      if (nearest && Math.abs(nearest.videoSeconds - pt.sec) <= viewSpanSec * 0.03) {
+        setActiveEventId(nearest.id);
+        setActiveEventLabel(nearest.label);
+      } else {
+        setActiveEventLabel(`Playback ${formatClock(pt.sec)}`);
+      }
+    }
+  };
+
+  const currentSeconds = Math.floor(currentTimeSec);
+  const durationLabel = formatSeconds(effectiveDurationSec);
+  const playheadPctInView =
+    viewSpanSec > 0 ? ((currentTimeSec - viewStartSec) / viewSpanSec) * 100 : 0;
+  const playheadVisibleInView = playheadPctInView >= 0 && playheadPctInView <= 100;
+
+  const hoverNearbyEvent = useMemo(() => {
+    if (hoverTrackSec === null) return null;
+    const thresholdSec = Math.max(4, viewSpanSec * 0.025);
+    return syncedEvents.reduce<SyncedTimelineEvent | null>((best, ev) => {
+      const dist = Math.abs(ev.videoSeconds - hoverTrackSec);
+      if (dist > thresholdSec) return best;
+      if (!best) return ev;
+      return dist < Math.abs(best.videoSeconds - hoverTrackSec) ? ev : best;
+    }, null);
+  }, [hoverTrackSec, viewSpanSec, syncedEvents]);
 
   if (!match && !activeVod) {
     return (
@@ -243,98 +645,10 @@ export function MatchReplay({
   const activeMetricMeta =
     GRAPH_METRICS.find((m) => m.key === graphMetric) ?? GRAPH_METRICS[0];
 
-  const allEvents: TimelineEvent[] = [
-    ...(match?.events ?? []),
-    ...(activeVod?.bookmarks ?? []).map((sec, idx) => ({
-      id: `bm-${activeVod?.id}-${sec}-${idx}`,
-      time: formatSeconds(sec),
-      seconds: sec,
-      pct: Math.min(98, Math.max(2, Math.round((sec / Math.max(1, effectiveDurationSec)) * 100))),
-      category: 'bookmark' as const,
-      shortLabel: `${formatSeconds(sec)} Mark`,
-      label: `${hotkeyBookmark} highlight mark at ${formatSeconds(sec)}`,
-    })),
-  ].sort((a, b) => a.seconds - b.seconds);
-
-  const primaryEvents = allEvents.filter(
-    (ev) => ev.category === 'kills' || ev.category === 'deaths' || ev.category === 'bookmark'
-  );
-  const objectiveEvents = allEvents.filter(
-    (ev) =>
-      ev.category === 'baron' ||
-      ev.category === 'dragon' ||
-      ev.category === 'herald' ||
-      ev.category === 'grubs'
-  );
-
-  const events = allEvents.filter((ev) => {
-    if (eventFilter === 'all') return true;
-    if (eventFilter === 'kills') return ev.category === 'kills';
-    if (eventFilter === 'deaths') return ev.category === 'deaths';
-    if (eventFilter === 'marks') return ev.category === 'bookmark';
-    return (
-      ev.category === 'baron' ||
-      ev.category === 'dragon' ||
-      ev.category === 'herald' ||
-      ev.category === 'grubs'
-    );
-  });
-
-  const handleTogglePlay = async () => {
-    const vid = videoRef.current;
-    if (videoUrl && vid) {
-      if (vid.paused) {
-        try {
-          await vid.play();
-          setIsPlaying(true);
-        } catch {
-          setIsPlaying(false);
-        }
-      } else {
-        vid.pause();
-        setIsPlaying(false);
-      }
-      return;
-    }
-    setIsPlaying((p) => !p);
-  };
-
-  const seekToPct = (pct: number) => {
-    const clamped = Math.min(100, Math.max(0, pct));
-    setScrubberPct(clamped);
-    const vid = videoRef.current;
-    if (videoUrl && vid && Number.isFinite(vid.duration) && vid.duration > 0) {
-      vid.currentTime = (clamped / 100) * vid.duration;
-    }
-  };
-
-  const handleJumpToEvent = (ev: TimelineEvent) => {
-    seekToPct(ev.pct);
-    setActiveEventLabel(ev.label);
-  };
-
-  const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!trackRef.current) return;
-    const rect = trackRef.current.getBoundingClientRect();
-    const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
-    seekToPct(pct);
-    const nearest = events.reduce<TimelineEvent | null>((best, ev) => {
-      if (!best) return ev;
-      return Math.abs(ev.pct - pct) < Math.abs(best.pct - pct) ? ev : best;
-    }, null);
-    if (nearest && Math.abs(nearest.pct - pct) <= 4) {
-      setActiveEventLabel(nearest.label);
-    } else {
-      setActiveEventLabel(
-        `Playback ${formatSeconds(Math.round((pct / 100) * effectiveDurationSec))}`
-      );
-    }
-  };
-
   const handleAttachNoteFromTimeline = () => {
     if (!match) return;
     const timeStr = formatSeconds(currentSeconds);
-    const exactMatch = events.find((e) => e.shortLabel.startsWith(timeStr));
+    const exactMatch = filteredEvents.find((e) => Math.abs(e.videoSeconds - currentSeconds) <= 4);
     if (exactMatch) {
       setNoteEventKey(exactMatch.shortLabel);
     } else {
@@ -545,14 +859,31 @@ export function MatchReplay({
                     <video
                       ref={videoRef}
                       src={videoUrl}
+                      preload="auto"
                       playsInline
                       onLoadedMetadata={(e) => {
                         setVideoError(null);
+                        setIsBuffering(false);
                         const d = e.currentTarget.duration;
                         if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
                       }}
+                      onWaiting={() => setIsBuffering(true)}
+                      onSeeking={() => setIsBuffering(true)}
+                      onCanPlay={() => setIsBuffering(false)}
+                      onSeeked={() => {
+                        setIsBuffering(false);
+                        const v = videoRef.current;
+                        if (v && !isScrubbingRef.current && Number.isFinite(v.currentTime)) {
+                          setCurrentTimeSec(v.currentTime);
+                        }
+                      }}
+                      onPlaying={() => {
+                        setIsPlaying(true);
+                        setIsBuffering(false);
+                      }}
                       onError={(e) => {
                         setIsPlaying(false);
+                        setIsBuffering(false);
                         const err = e.currentTarget.error;
                         const fileExt =
                           activeVod?.nativeFileName?.split('.').pop()?.toUpperCase() ?? '';
@@ -576,8 +907,8 @@ export function MatchReplay({
                       }}
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
-                        if (Number.isFinite(v.duration) && v.duration > 0) {
-                          setScrubberPct((v.currentTime / v.duration) * 100);
+                        if (!isScrubbingRef.current && Number.isFinite(v.currentTime)) {
+                          setCurrentTimeSec(v.currentTime);
                         }
                       }}
                       onPlay={() => setIsPlaying(true)}
@@ -586,7 +917,13 @@ export function MatchReplay({
                       onClick={() => void handleTogglePlay()}
                       className="w-full h-full object-contain bg-black cursor-pointer"
                     />
-                    {!isPlaying && (
+                    {isBuffering && (
+                      <div className="absolute top-3 left-3 px-2.5 py-1 rounded bg-surface-dim/90 border border-outline-variant/60 text-on-surface font-mono text-[11px] flex items-center gap-1.5 backdrop-blur-sm pointer-events-none">
+                        <Loader2 className="w-3 h-3 animate-spin text-primary" aria-hidden="true" />
+                        <span>Seeking…</span>
+                      </div>
+                    )}
+                    {!isPlaying && !isBuffering && (
                       <button
                         type="button"
                         onClick={() => void handleTogglePlay()}
@@ -694,85 +1031,372 @@ export function MatchReplay({
                 )}
               </div>
 
-              {/* Dual-Track Event Marker Strip + Scrubber */}
-              <div className="px-4 py-3 border-t border-outline-variant/45 flex flex-col gap-2 bg-surface-container-lowest">
-                {allEvents.length > 0 && (
-                  <div className="flex flex-col gap-1.5">
-                    {/* Track 1: Kills / Deaths / Bookmarks */}
-                    <div className="relative w-full h-7">
-                      {primaryEvents.map((ev) => {
-                        const isActive = activeEventLabel === ev.label;
-                        const badgeClass =
-                          ev.category === 'deaths'
-                            ? 'bg-loss/20 border-loss/60 text-loss'
-                            : ev.category === 'kills'
-                              ? 'bg-win/20 border-win/60 text-win'
-                              : 'bg-primary-tint border-primary/70 text-on-primary-tint';
-                        return (
+              {/* 4-Lane Swimlane Timeline + Calibration + Zoom & Precision Scrubber */}
+              <div
+                ref={timelineContainerRef}
+                className="px-4 py-3 border-t border-outline-variant/45 flex flex-col gap-2.5 bg-surface-container-lowest"
+              >
+                {/* Inline Clock Sync & Zoom Bar */}
+                {effectiveDurationSec > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-outline-variant/35">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="font-mono text-[11px] text-on-surface-variant tabular-nums"
+                        title="Game clock alignment offset relative to recording start"
+                      >
+                        Sync{' '}
+                        <span className="text-on-surface font-semibold">
+                          {formatSignedOffset(syncOffsetSec)}
+                        </span>{' '}
+                        · {autoSync.label}
+                      </span>
+
+                      {activeVod && onUpdateVodSync && match && (
+                        <>
+                          <div className="inline-flex items-center rounded bg-surface-container-low border border-outline-variant/45 overflow-hidden">
+                            {([-1, -0.5, 0.5, 1] as const).map((delta) => (
+                              <button
+                                key={delta}
+                                type="button"
+                                onClick={() => handleNudgeSync(delta)}
+                                title={`Nudge match markers ${delta > 0 ? `+${delta}s` : `${delta}s`}`}
+                                className="px-1.5 py-0.5 font-mono text-[10px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container transition-colors cursor-pointer tabular-nums border-r last:border-r-0 border-outline-variant/35"
+                              >
+                                {delta > 0 ? `+${delta}s` : `${delta}s`}
+                              </button>
+                            ))}
+                          </div>
+
                           <button
-                            key={ev.id}
                             type="button"
-                            title={`${ev.shortLabel} — ${ev.label}`}
-                            onClick={() => handleJumpToEvent(ev)}
-                            className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-6 rounded-full border flex items-center justify-center hover:scale-110 transition-transform cursor-pointer ${badgeClass} ${
-                              isActive ? 'ring-2 ring-primary scale-110' : ''
-                            }`}
-                            style={{ left: `${ev.pct}%` }}
+                            disabled={!activeRiotEvent}
+                            onClick={() => activeRiotEvent && handleSyncToEvent(activeRiotEvent)}
+                            title={
+                              activeRiotEvent
+                                ? `Align ${activeRiotEvent.shortLabel} (${activeRiotEvent.time}) to current video frame`
+                                : 'Select a Riot event to calibrate'
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-low border border-outline-variant/60 hover:border-primary text-[10.5px] font-medium text-on-surface disabled:opacity-45 transition-colors cursor-pointer"
                           >
-                            <EventIcon category={ev.category} className="w-3 h-3" />
+                            <Crosshair className="w-3 h-3 text-primary" aria-hidden="true" />
+                            <span>Sync Here</span>
                           </button>
-                        );
-                      })}
+
+                          {(Math.abs(syncOffsetSec) >= 0.1 || activeVod.syncSource === 'manual') && (
+                            <button
+                              type="button"
+                              onClick={handleResetAutoSync}
+                              title="Recompute automatic alignment"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-mono text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                              <span>Auto</span>
+                            </button>
+                          )}
+                        </>
+                      )}
                     </div>
 
-                    {/* Track 2: Objectives */}
-                    {objectiveEvents.length > 0 && (
-                      <div className="relative w-full h-5">
-                        {objectiveEvents.map((ev) => {
-                          const isActive = activeEventLabel === ev.label;
-                          const colorClass =
-                            ev.category === 'baron'
-                              ? 'text-primary-container'
-                              : ev.category === 'dragon'
-                                ? 'text-tertiary'
-                                : 'text-win';
-                          return (
-                            <button
-                              key={ev.id}
-                              type="button"
-                              title={`${ev.shortLabel} — ${ev.label}`}
-                              onClick={() => handleJumpToEvent(ev)}
-                              className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 p-0.5 rounded hover:scale-125 transition-transform cursor-pointer ${colorClass} ${
-                                isActive ? 'ring-1 ring-primary' : ''
-                              }`}
-                              style={{ left: `${ev.pct}%` }}
-                            >
-                              <EventIcon category={ev.category} className="w-3.5 h-3.5" />
-                            </button>
-                          );
-                        })}
+                    {/* Zoom & Pan Controls */}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={zoomLevel <= 1}
+                        onClick={() => handleApplyZoom(zoomLevel / 2)}
+                        aria-label="Zoom out timeline"
+                        className="p-1 rounded bg-surface-container-low border border-outline-variant/45 text-on-surface-variant hover:text-on-surface disabled:opacity-40 cursor-pointer"
+                      >
+                        <ZoomOut className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                      <div
+                        className="inline-flex items-center rounded bg-surface-container-low border border-outline-variant/45 overflow-hidden"
+                        role="group"
+                        aria-label="Timeline zoom level"
+                      >
+                        {ZOOM_PRESETS.map((z) => (
+                          <button
+                            key={z}
+                            type="button"
+                            onClick={() => handleApplyZoom(z)}
+                            className={`px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors cursor-pointer ${
+                              zoomLevel === z
+                                ? 'bg-primary-tint text-on-primary-tint font-semibold'
+                                : 'text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            {z}×
+                          </button>
+                        ))}
                       </div>
-                    )}
+                      <button
+                        type="button"
+                        disabled={zoomLevel >= 8}
+                        onClick={() => handleApplyZoom(zoomLevel * 2)}
+                        aria-label="Zoom in timeline"
+                        className="p-1 rounded bg-surface-container-low border border-outline-variant/45 text-on-surface-variant hover:text-on-surface disabled:opacity-40 cursor-pointer"
+                      >
+                        <ZoomIn className="w-3 h-3" aria-hidden="true" />
+                      </button>
+
+                      {zoomLevel > 1 && effectiveDurationSec > viewSpanSec && (
+                        <div className="hidden sm:flex items-center gap-1.5 pl-1">
+                          <input
+                            type="range"
+                            aria-label="Pan zoomed timeline"
+                            min={0}
+                            max={Math.max(0.1, effectiveDurationSec - viewSpanSec)}
+                            step={0.25}
+                            value={viewStartSec}
+                            onChange={(e) => setPanStartSec(Number(e.target.value))}
+                            className="w-24 accent-primary cursor-pointer"
+                          />
+                          <span className="font-mono text-[10px] text-on-surface-variant tabular-nums">
+                            {formatClock(viewStartSec)}–{formatClock(viewEndSec)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
-                {/* Main Scrubbing Bar */}
-                <div
-                  ref={trackRef}
-                  onClick={handleTrackClick}
-                  className="relative w-full h-4 flex items-center cursor-pointer group"
-                  aria-label="Replay timeline scrubber"
-                >
-                  <div className="w-full h-1 rounded-full bg-surface-container-high overflow-hidden">
-                    <div
-                      className="h-full bg-primary-container rounded-full transition-[width] duration-75"
-                      style={{ width: `${scrubberPct}%` }}
-                    />
+                {/* 4 Separated Swimlanes (Kills / Deaths / Objectives / Bookmarks) */}
+                {syncedEvents.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    {SWIMLANES.map((lane) => {
+                      const clusters = swimlaneClusters[lane.id];
+                      const laneAccentText =
+                        lane.id === 'kills'
+                          ? 'text-win'
+                          : lane.id === 'deaths'
+                            ? 'text-loss'
+                            : lane.id === 'marks'
+                              ? 'text-on-primary-tint'
+                              : 'text-on-surface-variant';
+                      return (
+                        <div
+                          key={lane.id}
+                          className="grid grid-cols-[44px_1fr] items-center gap-2"
+                        >
+                          <span
+                            className={`font-mono text-[10px] uppercase tracking-wide font-semibold ${laneAccentText} truncate`}
+                          >
+                            {lane.label}
+                          </span>
+                          <div className="relative h-7 rounded bg-surface-container-low/60 border border-outline-variant/35">
+                            {playheadVisibleInView && (
+                              <div
+                                className="absolute top-0 bottom-0 w-px bg-primary/75 pointer-events-none z-10"
+                                style={{ left: `${playheadPctInView}%` }}
+                              />
+                            )}
+                            {clusters.length === 0 ? (
+                              <span className="absolute inset-0 flex items-center px-2.5 text-[10px] text-on-surface-variant/50 pointer-events-none">
+                                {lane.emptyHint}
+                              </span>
+                            ) : (
+                              clusters.map((cluster: TimelineCluster) => {
+                                const isSingle = cluster.items.length === 1;
+                                const lead = cluster.leadEvent;
+                                const isOpen = openClusterId === cluster.id;
+                                const isClusterActive = cluster.items.some(
+                                  (item) => item.id === activeEventId
+                                );
+
+                                const badgeStyle =
+                                  lead.category === 'deaths'
+                                    ? 'bg-loss/20 border-loss/70 text-loss'
+                                    : lead.category === 'kills'
+                                      ? 'bg-win/20 border-win/70 text-win'
+                                      : lead.category === 'bookmark'
+                                        ? 'bg-primary-tint border-primary/70 text-on-primary-tint'
+                                        : lead.category === 'baron'
+                                          ? 'bg-primary-tint border-primary-container/70 text-primary-container'
+                                          : 'bg-surface-container-high border-outline-variant text-on-surface';
+
+                                if (isSingle) {
+                                  return (
+                                    <button
+                                      key={cluster.id}
+                                      type="button"
+                                      title={`${lead.shortLabel} — ${lead.label} (jumps -${DEFAULT_JUMP_LEAD_IN_SEC}s)`}
+                                      onClick={() => handleJumpToEvent(lead)}
+                                      className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full border flex items-center justify-center hover:scale-115 transition-transform cursor-pointer z-20 ${badgeStyle} ${
+                                        isClusterActive ? 'ring-2 ring-primary scale-115' : ''
+                                      }`}
+                                      style={{ left: `${cluster.centerPct}%` }}
+                                    >
+                                      <EventIcon category={lead.category} className="w-2.5 h-2.5" />
+                                    </button>
+                                  );
+                                }
+
+                                const popoverLeftPct = Math.min(84, Math.max(16, cluster.centerPct));
+
+                                return (
+                                  <div
+                                    key={cluster.id}
+                                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 z-30"
+                                    style={{ left: `${cluster.centerPct}%` }}
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-expanded={isOpen}
+                                      title={`${cluster.items.length} nearby events around ${formatClock(cluster.centerSec)} — click to inspect`}
+                                      onClick={() =>
+                                        setOpenClusterId((prev) =>
+                                          prev === cluster.id ? null : cluster.id
+                                        )
+                                      }
+                                      className={`h-5 px-1.5 rounded-full border font-mono text-[10px] font-bold tabular-nums flex items-center gap-0.5 hover:scale-105 transition-transform cursor-pointer shadow-sm ${badgeStyle} ${
+                                        isClusterActive || isOpen ? 'ring-2 ring-primary' : ''
+                                      }`}
+                                    >
+                                      <EventIcon category={lead.category} className="w-2.5 h-2.5" />
+                                      <span>×{cluster.items.length}</span>
+                                    </button>
+
+                                    {isOpen && (
+                                      <div
+                                        className="fixed sm:absolute bottom-full mb-1.5 w-72 rounded-lg bg-surface-container-high border border-outline-variant shadow-2xl p-1.5 z-50"
+                                        style={{
+                                          left: `${popoverLeftPct}%`,
+                                          transform: 'translateX(-50%)',
+                                        }}
+                                      >
+                                        <div className="px-2 py-1 border-b border-outline-variant/45 flex items-center justify-between text-[10.5px] font-mono text-on-surface-variant">
+                                          <span>
+                                            {cluster.items.length} {lane.label.toLowerCase()} nearby
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => setOpenClusterId(null)}
+                                            aria-label="Close cluster"
+                                            className="hover:text-on-surface cursor-pointer"
+                                          >
+                                            <X className="w-3 h-3" aria-hidden="true" />
+                                          </button>
+                                        </div>
+                                        <div className="max-h-44 overflow-y-auto divide-y divide-outline-variant/35 mt-0.5">
+                                          {cluster.items.map((item) => (
+                                            <div
+                                              key={`cluster-item-${item.id}`}
+                                              className="px-2 py-1.5 flex items-center justify-between gap-2 hover:bg-surface-container rounded"
+                                            >
+                                              <button
+                                                type="button"
+                                                onClick={() => handleJumpToEvent(item)}
+                                                className="flex items-center gap-2 min-w-0 text-left flex-1 cursor-pointer"
+                                              >
+                                                <EventIcon
+                                                  category={item.category}
+                                                  className={`w-3.5 h-3.5 shrink-0 ${laneAccentText}`}
+                                                />
+                                                <div className="min-w-0 flex-1">
+                                                  <div className="text-[11.5px] font-medium text-on-surface truncate">
+                                                    {item.label}
+                                                  </div>
+                                                  <div className="font-mono text-[10px] text-on-surface-variant tabular-nums">
+                                                    Game {item.time} · VOD{' '}
+                                                    {formatClock(item.videoSeconds)}
+                                                  </div>
+                                                </div>
+                                              </button>
+                                              <div className="flex items-center gap-1 shrink-0">
+                                                {!item.isVodBookmark &&
+                                                  activeVod &&
+                                                  onUpdateVodSync && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleSyncToEvent(item)}
+                                                      title="Align clock to this event at current frame"
+                                                      className="px-1.5 py-0.5 rounded bg-surface-container-low border border-outline-variant font-mono text-[9.5px] text-on-surface-variant hover:text-on-surface hover:border-primary cursor-pointer"
+                                                    >
+                                                      Sync
+                                                    </button>
+                                                  )}
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleJumpToEvent(item)}
+                                                  className="px-1.5 py-0.5 rounded bg-primary-tint border border-primary/40 font-mono text-[9.5px] text-on-primary-tint cursor-pointer"
+                                                >
+                                                  -{DEFAULT_JUMP_LEAD_IN_SEC}s
+                                                </button>
+                                              </div>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
+                )}
+
+                {/* Precision Pointer-Capture Scrubbing Bar */}
+                <div className="grid grid-cols-[44px_1fr] items-center gap-2">
+                  <span className="font-mono text-[10px] text-on-surface-variant tabular-nums">
+                    {formatClock(currentTimeSec, zoomLevel > 1)}
+                  </span>
                   <div
-                    className="absolute -translate-x-1/2 w-3 h-3 rounded-full bg-on-surface border-2 border-primary shadow pointer-events-none"
-                    style={{ left: `${scrubberPct}%` }}
-                  />
+                    ref={trackRef}
+                    onPointerDown={handleTrackPointerDown}
+                    onPointerMove={handleTrackPointerMove}
+                    onPointerUp={handleTrackPointerUp}
+                    onPointerCancel={handleTrackPointerUp}
+                    onPointerLeave={() => {
+                      if (!isScrubbingRef.current) {
+                        setHoverTrackSec(null);
+                        setHoverTrackPct(null);
+                      }
+                    }}
+                    className="relative w-full h-5 flex items-center cursor-pointer group touch-none select-none"
+                    aria-label="Precision replay timeline scrubber"
+                  >
+                    <div className="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+                      <div
+                        className="h-full bg-primary-container rounded-full"
+                        style={{
+                          width: `${
+                            playheadVisibleInView
+                              ? playheadPctInView
+                              : currentTimeSec > viewEndSec
+                                ? 100
+                                : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    {playheadVisibleInView && (
+                      <div
+                        className="absolute -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-on-surface border-2 border-primary shadow pointer-events-none"
+                        style={{ left: `${playheadPctInView}%` }}
+                      />
+                    )}
+                    {hoverTrackSec !== null && hoverTrackPct !== null && (
+                      <>
+                        <div
+                          className="absolute top-0 bottom-0 w-px bg-on-surface-variant/60 pointer-events-none"
+                          style={{ left: `${hoverTrackPct}%` }}
+                        />
+                        <div
+                          className="absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant font-mono text-[10px] text-on-surface tabular-nums whitespace-nowrap pointer-events-none shadow-md z-40"
+                          style={{ left: `${Math.min(92, Math.max(8, hoverTrackPct))}%` }}
+                        >
+                          VOD {formatClock(hoverTrackSec, zoomLevel > 1)}
+                          {match
+                            ? ` · Game ${formatClock(Math.max(0, hoverTrackSec - syncOffsetSec))}`
+                            : ''}
+                          {hoverNearbyEvent ? ` · ${hoverNearbyEvent.shortLabel}` : ''}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {/* Transport & Actions Row */}
@@ -791,7 +1415,7 @@ export function MatchReplay({
                       )}
                     </button>
                     <span className="font-mono text-[12px] text-on-surface tabular-nums shrink-0">
-                      {formatSeconds(currentSeconds)}{' '}
+                      {formatClock(currentTimeSec, zoomLevel > 1)}{' '}
                       <span className="text-on-surface-variant">/ {durationLabel}</span>
                     </span>
                     <span className="hidden sm:inline text-[12px] text-on-surface-variant truncate">
@@ -824,7 +1448,7 @@ export function MatchReplay({
                       <span>Clip</span>
                     </button>
 
-                    {allEvents.length > 0 && (
+                    {syncedEvents.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setShowMomentsList((s) => !s)}
@@ -843,7 +1467,7 @@ export function MatchReplay({
                     {activeVod && (
                       <button
                         type="button"
-                        onClick={() => onAddVodBookmark(activeVod.id, currentSeconds)}
+                        onClick={() => onAddVodBookmark(activeVod.id, currentTimeSec)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary font-mono text-[11px] transition-colors cursor-pointer"
                         title={`Bookmark current timestamp (${hotkeyBookmark})`}
                       >
@@ -866,7 +1490,7 @@ export function MatchReplay({
                 </div>
 
                 {/* Clickable Timeline Moments List */}
-                {allEvents.length > 0 && showMomentsList && (
+                {syncedEvents.length > 0 && showMomentsList && (
                   <div className="flex flex-col gap-2 pt-2 border-t border-outline-variant/45">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div
@@ -876,7 +1500,7 @@ export function MatchReplay({
                       >
                         {(
                           [
-                            { id: 'all', label: `All (${allEvents.length})` },
+                            { id: 'all', label: `All (${syncedEvents.length})` },
                             { id: 'kills', label: 'Kills' },
                             { id: 'deaths', label: 'Deaths' },
                             { id: 'objectives', label: 'Objectives' },
@@ -898,11 +1522,13 @@ export function MatchReplay({
                         ))}
                       </div>
                       <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
-                        {events.length} {events.length === 1 ? 'moment' : 'moments'}
+                        {filteredEvents.length}{' '}
+                        {filteredEvents.length === 1 ? 'moment' : 'moments'} · clicks cue -
+                        {DEFAULT_JUMP_LEAD_IN_SEC}s
                       </span>
                     </div>
 
-                    {events.length === 0 ? (
+                    {filteredEvents.length === 0 ? (
                       <p className="text-[12px] text-on-surface-variant py-2 px-1">
                         No moments match this filter.
                       </p>
@@ -910,10 +1536,15 @@ export function MatchReplay({
                       <div
                         role="list"
                         aria-label="Clickable timeline moments"
-                        className="max-h-36 overflow-y-auto divide-y divide-outline-variant/45 rounded-md bg-surface-container-low border border-outline-variant/45"
+                        className="max-h-40 overflow-y-auto divide-y divide-outline-variant/45 rounded-md bg-surface-container-low border border-outline-variant/45"
                       >
-                        {events.map((ev) => {
-                          const isActive = activeEventLabel === ev.label;
+                        {filteredEvents.map((ev) => {
+                          const isActive = activeEventId === ev.id;
+                          const cueSec = computeLeadInSeekSec(
+                            ev.videoSeconds,
+                            effectiveDurationSec,
+                            DEFAULT_JUMP_LEAD_IN_SEC
+                          );
                           const accentText =
                             ev.category === 'kills'
                               ? 'text-win'
@@ -923,17 +1554,19 @@ export function MatchReplay({
                                   ? 'text-on-primary-tint'
                                   : 'text-on-surface-variant';
                           return (
-                            <button
+                            <div
                               key={`list-${ev.id}`}
-                              type="button"
-                              onClick={() => handleJumpToEvent(ev)}
-                              className={`w-full px-3 py-1.5 flex items-center justify-between gap-3 text-left transition-colors duration-150 cursor-pointer ${
+                              className={`px-3 py-1.5 flex items-center justify-between gap-2 transition-colors duration-150 ${
                                 isActive
                                   ? 'bg-primary-tint text-on-primary-tint'
                                   : 'hover:bg-surface-container text-on-surface'
                               }`}
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => handleJumpToEvent(ev)}
+                                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                              >
                                 <span
                                   className={`shrink-0 ${
                                     isActive ? 'text-on-primary-tint' : accentText
@@ -947,11 +1580,27 @@ export function MatchReplay({
                                 <span className="text-[12px] font-medium truncate">
                                   {ev.label}
                                 </span>
+                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {!ev.isVodBookmark && activeVod && onUpdateVodSync && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSyncToEvent(ev)}
+                                    title="Align this event with current video frame"
+                                    className="px-1.5 py-0.5 rounded bg-surface-container-high/70 border border-outline-variant/60 font-mono text-[10px] text-on-surface-variant hover:text-on-surface hover:border-primary cursor-pointer"
+                                  >
+                                    Sync Here
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleJumpToEvent(ev)}
+                                  className="font-mono text-[11px] text-on-surface-variant hover:text-on-surface tabular-nums cursor-pointer"
+                                >
+                                  Cue {formatClock(cueSec)}
+                                </button>
                               </div>
-                              <span className="font-mono text-[11px] text-on-surface-variant shrink-0">
-                                Jump
-                              </span>
-                            </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -962,183 +1611,192 @@ export function MatchReplay({
             </article>
 
             {/* Telemetry Graph Card (with Ascent-style metric dropdown selector) */}
-            {match && activeGraph && (
-              <article className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="text-[13px] font-semibold text-on-surface">
-                      {activeMetricMeta.label}
-                    </span>
-                    <span
-                      className={`font-mono text-[13px] font-semibold tabular-nums ${
-                        activeGraph.delta.startsWith('-') ? 'text-loss' : 'text-win'
-                      }`}
-                    >
-                      {activeGraph.delta}
-                    </span>
-                    <span className="font-mono text-[12px] text-on-surface-variant tabular-nums truncate">
-                      {activeGraph.peak}
-                    </span>
+            {match && activeGraph && (() => {
+              const matchDur = Math.max(1, match.durationSeconds);
+              const matchPlayheadSec = Math.min(
+                matchDur,
+                Math.max(0, currentTimeSec - syncOffsetSec)
+              );
+              const matchPlayheadPct = (matchPlayheadSec / matchDur) * 100;
+              return (
+                <article className="rounded-lg bg-surface-container-lowest border border-outline-variant/45 p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-[13px] font-semibold text-on-surface">
+                        {activeMetricMeta.label}
+                      </span>
+                      <span
+                        className={`font-mono text-[13px] font-semibold tabular-nums ${
+                          activeGraph.delta.startsWith('-') ? 'text-loss' : 'text-win'
+                        }`}
+                      >
+                        {activeGraph.delta}
+                      </span>
+                      <span className="font-mono text-[12px] text-on-surface-variant tabular-nums truncate">
+                        {activeGraph.peak}
+                      </span>
+                    </div>
+
+                    {/* Metric Dropdown Menu */}
+                    <div className="relative" ref={metricMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setMetricMenuOpen((o) => !o)}
+                        aria-expanded={metricMenuOpen}
+                        aria-label="Select telemetry graph metric"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-container-low border border-outline-variant text-[12px] font-semibold text-on-surface hover:border-outline transition-colors cursor-pointer"
+                      >
+                        <span>{activeMetricMeta.shortLabel}</span>
+                        <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant" aria-hidden="true" />
+                      </button>
+
+                      {metricMenuOpen && (
+                        <div
+                          role="menu"
+                          className="absolute right-0 bottom-full mb-1.5 w-64 rounded-lg bg-surface-container-high border border-outline-variant/45 shadow-2xl p-1.5 z-30"
+                        >
+                          <div className="px-2.5 py-1 text-[11px] font-medium text-on-surface-variant">
+                            Graph
+                          </div>
+                          {GRAPH_METRICS.map((m) => {
+                            const selected = graphMetric === m.key;
+                            return (
+                              <button
+                                key={m.key}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={selected}
+                                onClick={() => {
+                                  setGraphMetric(m.key);
+                                  setMetricMenuOpen(false);
+                                }}
+                                className="w-full px-2.5 py-1.5 rounded-md text-left hover:bg-surface-bright/60 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-[12px] font-semibold text-on-surface">
+                                    {m.shortLabel}
+                                  </div>
+                                  <div className="text-[11px] text-on-surface-variant truncate">
+                                    {m.description}
+                                  </div>
+                                </div>
+                                {selected && (
+                                  <Check className="w-3.5 h-3.5 text-on-surface shrink-0" aria-hidden="true" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Metric Dropdown Menu */}
-                  <div className="relative" ref={metricMenuRef}>
-                    <button
-                      type="button"
-                      onClick={() => setMetricMenuOpen((o) => !o)}
-                      aria-expanded={metricMenuOpen}
-                      aria-label="Select telemetry graph metric"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface-container-low border border-outline-variant text-[12px] font-semibold text-on-surface hover:border-outline transition-colors cursor-pointer"
+                  {/* Interactive Telemetry Chart */}
+                  <div
+                    className="relative cursor-crosshair"
+                    onMouseMove={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
+                      setHoverGraphPct(pct);
+                    }}
+                    onMouseLeave={() => setHoverGraphPct(null)}
+                    onClick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
+                      const targetMatchSec = (pct / 100) * matchDur;
+                      seekToSeconds(Math.max(0, targetMatchSec + syncOffsetSec), true);
+                    }}
+                  >
+                    <svg
+                      viewBox="0 0 600 90"
+                      className="w-full h-28"
+                      aria-label="Match telemetry graph over time"
                     >
-                      <span>{activeMetricMeta.shortLabel}</span>
-                      <ChevronDown className="w-3.5 h-3.5 text-on-surface-variant" aria-hidden="true" />
-                    </button>
+                      <line
+                        x1="0"
+                        y1="24"
+                        x2="600"
+                        y2="24"
+                        stroke="var(--color-outline-variant)"
+                        strokeWidth="0.75"
+                        strokeDasharray="3 3"
+                      />
+                      <line
+                        x1="0"
+                        y1="56"
+                        x2="600"
+                        y2="56"
+                        stroke="var(--color-outline-variant)"
+                        strokeWidth="0.75"
+                        strokeDasharray="3 3"
+                      />
+                      <path
+                        d={activeGraph.area}
+                        transform="scale(1, 1.2)"
+                        fill={
+                          graphMetric === 'gold' && activeGraph.delta.startsWith('-')
+                            ? 'var(--color-loss)'
+                            : 'var(--color-primary)'
+                        }
+                        fillOpacity="0.16"
+                      />
+                      <path
+                        d={activeGraph.line}
+                        transform="scale(1, 1.2)"
+                        fill="none"
+                        stroke={
+                          graphMetric === 'gold' && activeGraph.delta.startsWith('-')
+                            ? 'var(--color-loss)'
+                            : 'var(--color-primary-container)'
+                        }
+                        strokeWidth="1.75"
+                      />
+                      {/* Active Playhead Vertical Line */}
+                      <line
+                        x1={matchPlayheadPct * 6}
+                        y1="0"
+                        x2={matchPlayheadPct * 6}
+                        y2="90"
+                        stroke="var(--color-primary-container)"
+                        strokeWidth="1.25"
+                      />
+                      {hoverGraphPct !== null && (
+                        <line
+                          x1={hoverGraphPct * 6}
+                          y1="0"
+                          x2={hoverGraphPct * 6}
+                          y2="90"
+                          stroke="var(--color-on-surface-variant)"
+                          strokeWidth="1"
+                          strokeDasharray="2 2"
+                        />
+                      )}
+                      <circle
+                        cx={activeGraph.dotX}
+                        cy={activeGraph.dotY * 1.2}
+                        r="3.5"
+                        fill="var(--color-primary-container)"
+                      />
+                    </svg>
 
-                    {metricMenuOpen && (
+                    {hoverGraphPct !== null && (
                       <div
-                        role="menu"
-                        className="absolute right-0 bottom-full mb-1.5 w-64 rounded-lg bg-surface-container-high border border-outline-variant/45 shadow-2xl p-1.5 z-30"
+                        className="absolute top-1 -translate-x-1/2 px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant font-mono text-[10px] text-on-surface tabular-nums pointer-events-none shadow"
+                        style={{ left: `${Math.min(92, Math.max(8, hoverGraphPct))}%` }}
                       >
-                        <div className="px-2.5 py-1 text-[11px] font-medium text-on-surface-variant">
-                          Graph
-                        </div>
-                        {GRAPH_METRICS.map((m) => {
-                          const selected = graphMetric === m.key;
-                          return (
-                            <button
-                              key={m.key}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={selected}
-                              onClick={() => {
-                                setGraphMetric(m.key);
-                                setMetricMenuOpen(false);
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-md text-left hover:bg-surface-bright/60 flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-[12px] font-semibold text-on-surface">
-                                  {m.shortLabel}
-                                </div>
-                                <div className="text-[11px] text-on-surface-variant truncate">
-                                  {m.description}
-                                </div>
-                              </div>
-                              {selected && (
-                                <Check className="w-3.5 h-3.5 text-on-surface shrink-0" aria-hidden="true" />
-                              )}
-                            </button>
-                          );
-                        })}
+                        {formatSeconds(Math.round((hoverGraphPct / 100) * matchDur))}
                       </div>
                     )}
                   </div>
-                </div>
 
-                {/* Interactive Telemetry Chart */}
-                <div
-                  className="relative cursor-crosshair"
-                  onMouseMove={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
-                    setHoverGraphPct(pct);
-                  }}
-                  onMouseLeave={() => setHoverGraphPct(null)}
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
-                    seekToPct(pct);
-                  }}
-                >
-                  <svg
-                    viewBox="0 0 600 90"
-                    className="w-full h-28"
-                    aria-label="Match telemetry graph over time"
-                  >
-                    <line
-                      x1="0"
-                      y1="24"
-                      x2="600"
-                      y2="24"
-                      stroke="var(--color-outline-variant)"
-                      strokeWidth="0.75"
-                      strokeDasharray="3 3"
-                    />
-                    <line
-                      x1="0"
-                      y1="56"
-                      x2="600"
-                      y2="56"
-                      stroke="var(--color-outline-variant)"
-                      strokeWidth="0.75"
-                      strokeDasharray="3 3"
-                    />
-                    <path
-                      d={activeGraph.area}
-                      transform="scale(1, 1.2)"
-                      fill={
-                        graphMetric === 'gold' && activeGraph.delta.startsWith('-')
-                          ? 'var(--color-loss)'
-                          : 'var(--color-primary)'
-                      }
-                      fillOpacity="0.16"
-                    />
-                    <path
-                      d={activeGraph.line}
-                      transform="scale(1, 1.2)"
-                      fill="none"
-                      stroke={
-                        graphMetric === 'gold' && activeGraph.delta.startsWith('-')
-                          ? 'var(--color-loss)'
-                          : 'var(--color-primary-container)'
-                      }
-                      strokeWidth="1.75"
-                    />
-                    {/* Active Playhead Vertical Line */}
-                    <line
-                      x1={scrubberPct * 6}
-                      y1="0"
-                      x2={scrubberPct * 6}
-                      y2="90"
-                      stroke="var(--color-primary-container)"
-                      strokeWidth="1.25"
-                    />
-                    {hoverGraphPct !== null && (
-                      <line
-                        x1={hoverGraphPct * 6}
-                        y1="0"
-                        x2={hoverGraphPct * 6}
-                        y2="90"
-                        stroke="var(--color-on-surface-variant)"
-                        strokeWidth="1"
-                        strokeDasharray="2 2"
-                      />
-                    )}
-                    <circle
-                      cx={activeGraph.dotX}
-                      cy={activeGraph.dotY * 1.2}
-                      r="3.5"
-                      fill="var(--color-primary-container)"
-                    />
-                  </svg>
-
-                  {hoverGraphPct !== null && (
-                    <div
-                      className="absolute top-1 -translate-x-1/2 px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant font-mono text-[10px] text-on-surface tabular-nums pointer-events-none shadow"
-                      style={{ left: `${Math.min(92, Math.max(8, hoverGraphPct))}%` }}
-                    >
-                      {formatSeconds(Math.round((hoverGraphPct / 100) * effectiveDurationSec))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between font-mono text-[11px] text-on-surface-variant tabular-nums">
-                  {[0.2, 0.4, 0.6, 0.8, 1].map((frac) => (
-                    <span key={frac}>{formatSeconds(Math.round(match.durationSeconds * frac))}</span>
-                  ))}
-                </div>
-              </article>
-            )}
+                  <div className="flex items-center justify-between font-mono text-[11px] text-on-surface-variant tabular-nums">
+                    {[0.2, 0.4, 0.6, 0.8, 1].map((frac) => (
+                      <span key={frac}>{formatSeconds(Math.round(match.durationSeconds * frac))}</span>
+                    ))}
+                  </div>
+                </article>
+              );
+            })()}
 
             {/* 3-Minute CS Interval Comparison */}
             {match?.timelineCsComparison && match.timelineCsComparison.length > 0 && (
@@ -1469,7 +2127,7 @@ export function MatchReplay({
                         <option value={`@${formatSeconds(currentSeconds)}`}>
                           Current time ({formatSeconds(currentSeconds)})
                         </option>
-                        {events.map((ev) => (
+                        {syncedEvents.map((ev) => (
                           <option key={ev.id} value={ev.shortLabel}>
                             {ev.shortLabel} ({ev.label})
                           </option>

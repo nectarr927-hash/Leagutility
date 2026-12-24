@@ -91,6 +91,8 @@ pub struct ParsedRiotMatch {
     pub queue_short: String,
     pub game_duration_sec: i64,
     pub game_duration_label: String,
+    #[serde(default)]
+    pub game_start_timestamp: Option<i64>,
     pub game_end_timestamp: i64,
     pub patch: String,
     pub game_name: String,
@@ -156,6 +158,14 @@ pub struct RecordingMatchManifest {
     pub duration_sec: i64,
     pub events: Vec<ParsedTimelineEvent>,
     pub bookmarks: Vec<u64>,
+    #[serde(default)]
+    pub sync_offset_sec: Option<f64>,
+    #[serde(default)]
+    pub sync_source: Option<String>,
+    #[serde(default)]
+    pub recording_start_ms: Option<i64>,
+    #[serde(default)]
+    pub capture_game_time_sec: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +181,10 @@ pub struct ObsRecordingFile {
     pub result: Option<String>,
     pub duration_sec: Option<i64>,
     pub bookmarks: Vec<u64>,
+    pub sync_offset_sec: Option<f64>,
+    pub sync_source: Option<String>,
+    pub recording_start_ms: Option<i64>,
+    pub capture_game_time_sec: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -342,6 +342,15 @@ pub fn parse_riot_match_data(
         })
         .collect();
 
+    let game_end_ts = summary
+        .info
+        .game_end_timestamp
+        .unwrap_or_else(|| Utc::now().timestamp_millis());
+    let game_start_ts = summary
+        .info
+        .game_start_timestamp
+        .or_else(|| Some(game_end_ts - duration_sec * 1000));
+
     Ok(ParsedRiotMatch {
         match_id: summary.metadata.match_id.clone(),
         queue_id: summary.info.queue_id,
@@ -349,10 +358,8 @@ pub fn parse_riot_match_data(
         queue_short: queue_short.to_string(),
         game_duration_sec: duration_sec,
         game_duration_label: format_duration(duration_sec),
-        game_end_timestamp: summary
-            .info
-            .game_end_timestamp
-            .unwrap_or_else(|| Utc::now().timestamp_millis()),
+        game_start_timestamp: game_start_ts,
+        game_end_timestamp: game_end_ts,
         patch: normalize_patch(summary.info.game_version.as_deref()),
         game_name: account.game_name.clone(),
         tag_line: account.tag_line.clone(),

@@ -1,6 +1,6 @@
-import type { EncoderOption, TimelineCsPoint } from './shared/riotTypes';
+import type { EncoderOption, SyncSource, TimelineCsPoint } from './shared/riotTypes';
 
-export type { EncoderOption };
+export type { EncoderOption, SyncSource };
 
 export type ViewId = 'account' | 'library' | 'clips' | 'replay' | 'builds' | 'settings';
 
@@ -20,6 +20,8 @@ export interface TimelineEvent {
   category: EventCategory;
   shortLabel: string;
   label: string;
+  timestampMs?: number;
+  isVodBookmark?: boolean;
 }
 
 export interface ScoreboardEntry {
@@ -57,6 +59,7 @@ export interface MatchRecord {
   result: 'Victory' | 'Defeat';
   timeAgo: string;
   recordedDate: string;
+  gameStartTimestamp?: number;
   gameEndTimestamp?: number;
   patch: string;
   duration: string;
@@ -123,6 +126,10 @@ export interface LocalVodMeta {
   champion?: string;
   kda?: string;
   result?: string;
+  syncOffsetSec?: number;
+  syncSource?: SyncSource;
+  recordingStartMs?: number;
+  captureGameTimeSec?: number;
 }
 
 export interface ObsStatusSnapshot {

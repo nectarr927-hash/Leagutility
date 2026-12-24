@@ -17,8 +17,15 @@ use crate::riot_client::{RIOT_ROUTING_HOST, RiotApiClient, RiotApiError};
 
 const LIVE_CLIENT_URL: &str = "https://127.0.0.1:2999/liveclientdata/activeplayer";
 const LIVE_EVENTS_URL: &str = "https://127.0.0.1:2999/liveclientdata/eventdata";
+const LIVE_GAMESTATS_URL: &str = "https://127.0.0.1:2999/liveclientdata/gamestats";
 const POLL_INTERVAL_MS: u64 = 5000;
 const POST_GAME_WAIT_MS: u64 = 8000;
+
+#[derive(Debug, Deserialize)]
+struct LiveGameStatsPayload {
+    #[serde(rename = "gameTime")]
+    game_time: f64,
+}
 
 #[derive(Debug, Deserialize)]
 struct ActivePlayerPayload {
@@ -69,6 +76,9 @@ struct WorkerInner {
     latest_parsed_match: Option<ParsedRiotMatch>,
     fetch_in_flight: bool,
     match_start_ms: Option<i64>,
+    recording_started_at_ms: Option<i64>,
+    capture_game_time_sec: Option<f64>,
+    sync_offset_sec: Option<f64>,
     live_bookmarks: Vec<u64>,
     seen_live_event_ids: Vec<i64>,
 }
@@ -113,6 +123,9 @@ impl RiotMatchWorker {
                 latest_parsed_match: None,
                 fetch_in_flight: false,
                 match_start_ms: None,
+                recording_started_at_ms: None,
+                capture_game_time_sec: None,
+                sync_offset_sec: None,
                 live_bookmarks: Vec::new(),
                 seen_live_event_ids: Vec::new(),
             })),
@@ -151,6 +164,9 @@ impl RiotMatchWorker {
                             guard.last_updated = Utc::now().to_rfc3339();
                             if first_frame {
                                 guard.match_start_ms = Some(Utc::now().timestamp_millis());
+                                guard.recording_started_at_ms = None;
+                                guard.capture_game_time_sec = None;
+                                guard.sync_offset_sec = None;
                                 guard.live_bookmarks.clear();
                                 guard.seen_live_event_ids.clear();
                             }
@@ -163,6 +179,27 @@ impl RiotMatchWorker {
                             });
                         }
 
+                        if this.inner.lock().await.sync_offset_sec.is_none()
+                            && this.obs.is_recording().await
+                        {
+                            if let Some(game_time) = this.probe_game_time().await {
+                                let now_ms = Utc::now().timestamp_millis();
+                                let rec_start_ms = this
+                                    .obs
+                                    .recording_started_at_ms()
+                                    .await
+                                    .unwrap_or(now_ms);
+                                let elapsed_video_sec =
+                                    ((now_ms - rec_start_ms) as f64 / 1000.0).max(0.0);
+                                let computed_offset =
+                                    ((elapsed_video_sec - game_time) * 100.0).round() / 100.0;
+                                let mut guard = this.inner.lock().await;
+                                guard.recording_started_at_ms = Some(rec_start_ms);
+                                guard.capture_game_time_sec = Some(game_time);
+                                guard.sync_offset_sec = Some(computed_offset);
+                            }
+                        }
+
                         this.poll_live_events(&riot_id.game_name, summoner_name.as_deref())
                             .await;
                     }
@@ -173,16 +210,26 @@ impl RiotMatchWorker {
                                 let _ = this.obs.stop_recording().await;
                             }
                             let recorded_output_path = this.obs.last_output_path().await;
-                            let (live_bookmarks, match_start_ms) = {
+                            let (
+                                live_bookmarks,
+                                match_start_ms,
+                                recording_started_at_ms,
+                                capture_game_time_sec,
+                                sync_offset_sec,
+                            ) = {
                                 let mut guard = this.inner.lock().await;
                                 (
                                     std::mem::take(&mut guard.live_bookmarks),
                                     guard.match_start_ms.take(),
+                                    guard.recording_started_at_ms.take(),
+                                    guard.capture_game_time_sec.take(),
+                                    guard.sync_offset_sec.take(),
                                 )
                             };
                             let approx_duration_sec = match_start_ms
                                 .map(|s| ((Utc::now().timestamp_millis() - s) / 1000).max(0))
                                 .unwrap_or(0);
+                            let sync_source = sync_offset_sec.map(|_| "live-clock".to_string());
 
                             if let Some(riot_id) = last_seen_id.clone() {
                                 let worker_bg = this.clone();
@@ -208,24 +255,36 @@ impl RiotMatchWorker {
                                                 recorded_output_path,
                                                 live_bookmarks,
                                                 approx_duration_sec,
+                                                sync_offset_sec,
+                                                sync_source,
+                                                recording_started_at_ms,
+                                                capture_game_time_sec,
                                             )
                                             .await;
                                     } else if let Some(path_str) = recorded_output_path {
-                                        if !live_bookmarks.is_empty() {
+                                        if !live_bookmarks.is_empty() || sync_offset_sec.is_some() {
                                             ObsBridge::write_bookmark_manifest(
                                                 std::path::Path::new(&path_str),
                                                 live_bookmarks,
                                                 approx_duration_sec,
+                                                sync_offset_sec,
+                                                sync_source,
+                                                recording_started_at_ms,
+                                                capture_game_time_sec,
                                             );
                                         }
                                     }
                                 });
                             } else if let Some(path_str) = recorded_output_path {
-                                if !live_bookmarks.is_empty() {
+                                if !live_bookmarks.is_empty() || sync_offset_sec.is_some() {
                                     ObsBridge::write_bookmark_manifest(
                                         std::path::Path::new(&path_str),
                                         live_bookmarks,
                                         approx_duration_sec,
+                                        sync_offset_sec,
+                                        sync_source,
+                                        recording_started_at_ms,
+                                        capture_game_time_sec,
                                     );
                                 }
                             }
@@ -241,6 +300,19 @@ impl RiotMatchWorker {
                 }
             }
         });
+    }
+
+    async fn probe_game_time(&self) -> Option<f64> {
+        let res = self.live_http.get(LIVE_GAMESTATS_URL).send().await.ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let body = res.json::<LiveGameStatsPayload>().await.ok()?;
+        if body.game_time.is_finite() && body.game_time >= 0.0 {
+            Some(body.game_time)
+        } else {
+            None
+        }
     }
 
     async fn probe_active_player(&self) -> Option<(RiotIdParts, Option<String>)> {
@@ -303,7 +375,8 @@ impl RiotMatchWorker {
                 && killer_matches);
 
             if is_highlight_event {
-                let sec = ev.event_time.max(0.0).round() as u64;
+                let offset = guard.sync_offset_sec.unwrap_or(0.0);
+                let sec = (ev.event_time + offset).max(0.0).round() as u64;
                 if !guard
                     .live_bookmarks
                     .iter()
@@ -583,7 +656,7 @@ impl RiotMatchWorker {
 
     pub async fn add_live_bookmark(&self) -> Option<u64> {
         let mut guard = self.inner.lock().await;
-        let start = guard.match_start_ms?;
+        let start = guard.recording_started_at_ms.or(guard.match_start_ms)?;
         let offset = ((Utc::now().timestamp_millis() - start) / 1000).max(0) as u64;
         if !guard.live_bookmarks.contains(&offset) {
             guard.live_bookmarks.push(offset);
@@ -597,6 +670,10 @@ impl RiotMatchWorker {
         recorded_output_path: Option<String>,
         bookmarks: Vec<u64>,
         approx_duration_sec: i64,
+        sync_offset_sec: Option<f64>,
+        sync_source: Option<String>,
+        recording_start_ms: Option<i64>,
+        capture_game_time_sec: Option<f64>,
     ) {
         let previous_match_id = self.inner.lock().await.last_match_id.clone();
         let retry_delays_sec = [0u64, 10, 15, 20];
@@ -653,7 +730,15 @@ impl RiotMatchWorker {
 
             if let Some(video_path_str) = recorded_output_path {
                 let video_path = std::path::Path::new(&video_path_str);
-                ObsBridge::write_recording_manifest(video_path, &parsed, bookmarks);
+                ObsBridge::write_recording_manifest(
+                    video_path,
+                    &parsed,
+                    bookmarks,
+                    sync_offset_sec,
+                    sync_source,
+                    recording_start_ms,
+                    capture_game_time_sec,
+                );
                 if self.obs.is_auto_clip_kills_enabled().await && video_path.is_file() {
                     if let Some(parent_dir) = video_path.parent() {
                         let src = video_path.to_path_buf();
@@ -673,11 +758,15 @@ impl RiotMatchWorker {
                 }
             }
         } else if let Some(video_path_str) = recorded_output_path {
-            if !bookmarks.is_empty() {
+            if !bookmarks.is_empty() || sync_offset_sec.is_some() {
                 ObsBridge::write_bookmark_manifest(
                     std::path::Path::new(&video_path_str),
                     bookmarks,
                     approx_duration_sec,
+                    sync_offset_sec,
+                    sync_source,
+                    recording_start_ms,
+                    capture_game_time_sec,
                 );
             }
         }

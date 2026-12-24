@@ -58,6 +58,7 @@ export interface RiotMatchSummaryResponse {
   info: {
     queueId: number;
     gameDuration: number;
+    gameStartTimestamp?: number;
     gameEndTimestamp?: number;
     gameVersion?: string;
     participants: RiotParticipant[];

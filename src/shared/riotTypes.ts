@@ -63,6 +63,7 @@ export interface ParsedRiotMatch {
   queueShort: string;
   gameDurationSec: number;
   gameDurationLabel: string;
+  gameStartTimestamp?: number;
   gameEndTimestamp: number;
   patch: string;
   gameName: string;
@@ -131,6 +132,8 @@ export interface RiotSummonerProfile {
 
 export type EncoderOption = 'auto' | 'nvenc' | 'amf' | 'qsv' | 'x264';
 
+export type SyncSource = 'live-clock' | 'timestamp-diff' | 'duration-fallback' | 'manual' | 'auto';
+
 export interface ObsRecordingFile {
   name: string;
   sizeBytes: number;
@@ -142,6 +145,10 @@ export interface ObsRecordingFile {
   result?: string | null;
   durationSec?: number | null;
   bookmarks?: number[];
+  syncOffsetSec?: number | null;
+  syncSource?: SyncSource | null;
+  recordingStartMs?: number | null;
+  captureGameTimeSec?: number | null;
 }
 
 export interface DesktopConfigStatus {

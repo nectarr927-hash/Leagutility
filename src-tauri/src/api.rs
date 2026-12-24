@@ -1091,6 +1091,10 @@ async fn get_obs_files(
                     kda: manifest.as_ref().map(|m| m.kda.clone()).filter(|s| !s.is_empty()),
                     result: manifest.as_ref().map(|m| m.result.clone()).filter(|s| !s.is_empty()),
                     duration_sec: manifest.as_ref().map(|m| m.duration_sec).filter(|&d| d > 0),
+                    sync_offset_sec: manifest.as_ref().and_then(|m| m.sync_offset_sec),
+                    sync_source: manifest.as_ref().and_then(|m| m.sync_source.clone()),
+                    recording_start_ms: manifest.as_ref().and_then(|m| m.recording_start_ms),
+                    capture_game_time_sec: manifest.as_ref().and_then(|m| m.capture_game_time_sec),
                     bookmarks: manifest.map(|m| m.bookmarks).unwrap_or_default(),
                 });
             }
@@ -1134,10 +1138,45 @@ fn parse_range_header(range_header: &str, total_len: u64) -> Option<(u64, u64)> 
     if requested_end < start {
         return None;
     }
-    // Cap each chunk read to 4 MB so WebView2 streams large 4K recordings with minimal RAM
-    const MAX_CHUNK: u64 = 4 * 1024 * 1024;
-    let clamped_end = requested_end.min(start + MAX_CHUNK - 1);
+    // Cap open-ended range spans at 8 MB so WebView2 streams large 4K recordings with minimal RAM
+    const MAX_RANGE: u64 = 8 * 1024 * 1024;
+    let clamped_end = requested_end.min(start + MAX_RANGE - 1);
     Some((start, clamped_end))
+}
+
+fn stream_file_slice(path: PathBuf, start: u64, end_inclusive: u64) -> Body {
+    let remaining = end_inclusive.saturating_sub(start).saturating_add(1);
+    let stream = futures_util::stream::unfold(
+        (path, start, remaining),
+        |(p, offset, left)| async move {
+            if left == 0 {
+                return None;
+            }
+            const STREAM_CHUNK: u64 = 256 * 1024;
+            let to_read = left.min(STREAM_CHUNK);
+            let path_clone = p.clone();
+            let res = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+                let mut file = std::fs::File::open(path_clone)?;
+                file.seek(SeekFrom::Start(offset))?;
+                let mut buf = Vec::with_capacity(to_read as usize);
+                file.take(to_read).read_to_end(&mut buf)?;
+                Ok(buf)
+            })
+            .await;
+
+            match res {
+                Ok(Ok(bytes)) if !bytes.is_empty() => {
+                    let read_len = bytes.len() as u64;
+                    Some((
+                        Ok::<Vec<u8>, std::io::Error>(bytes),
+                        (p, offset + read_len, left.saturating_sub(read_len)),
+                    ))
+                }
+                _ => None,
+            }
+        },
+    );
+    Body::from_stream(stream)
 }
 
 async fn get_obs_file(
@@ -1212,7 +1251,29 @@ async fn get_obs_file(
             .into_response();
     };
     let total_len = meta.len();
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let etag = format!("\"{total_len}-{modified_ms}\"");
     let mime = video_mime(&canon_file);
+    let has_range = headers.contains_key(header::RANGE);
+
+    if !has_range
+        && headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim() == etag)
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, etag)
+            .header(header::CACHE_CONTROL, "public, max-age=3600")
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::NOT_MODIFIED.into_response());
+    }
 
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         let Some((start, end)) = parse_range_header(range_val, total_len) else {
@@ -1223,74 +1284,40 @@ async fn get_obs_file(
                 .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
         };
         let chunk_len = end - start + 1;
-        let path_clone = canon_file.clone();
-        let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-            let mut file = std::fs::File::open(path_clone)?;
-            file.seek(SeekFrom::Start(start))?;
-            let mut buf = Vec::with_capacity(chunk_len as usize);
-            file.take(chunk_len).read_to_end(&mut buf)?;
-            Ok(buf)
-        })
-        .await
-        else {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        };
-
-        if bytes.is_empty() {
-            return Response::builder()
-                .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
-                .body(Body::empty())
-                .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
-        }
-
+        let body = stream_file_slice(canon_file, start, end);
         return Response::builder()
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_TYPE, mime)
             .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, bytes.len().to_string())
-            .header(
-                header::CONTENT_RANGE,
-                format!("bytes {start}-{}/{total_len}", start + bytes.len() as u64 - 1),
-            )
-            .body(Body::from(bytes))
+            .header(header::ETAG, etag)
+            .header(header::CACHE_CONTROL, "public, max-age=3600")
+            .header(header::CONTENT_LENGTH, chunk_len.to_string())
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total_len}"))
+            .body(body)
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
-    let stream = futures_util::stream::unfold(
-        (canon_file, 0u64, total_len),
-        |(path, offset, total)| async move {
-            if offset >= total {
-                return None;
-            }
-            const STREAM_CHUNK: u64 = 1024 * 1024;
-            let to_read = (total - offset).min(STREAM_CHUNK);
-            let path_clone = path.clone();
-            let res = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-                let mut file = std::fs::File::open(path_clone)?;
-                file.seek(SeekFrom::Start(offset))?;
-                let mut buf = Vec::with_capacity(to_read as usize);
-                file.take(to_read).read_to_end(&mut buf)?;
-                Ok(buf)
-            })
-            .await;
+    if total_len == 0 {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::ETAG, etag)
+            .header(header::CACHE_CONTROL, "public, max-age=3600")
+            .header(header::CONTENT_LENGTH, "0")
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
 
-            match res {
-                Ok(Ok(bytes)) if !bytes.is_empty() => {
-                    let next_offset = offset + bytes.len() as u64;
-                    Some((Ok::<Vec<u8>, std::io::Error>(bytes), (path, next_offset, total)))
-                }
-                _ => None,
-            }
-        },
-    );
-
+    let body = stream_file_slice(canon_file, 0, total_len - 1);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ETAG, etag)
+        .header(header::CACHE_CONTROL, "public, max-age=3600")
         .header(header::CONTENT_LENGTH, total_len.to_string())
-        .body(Body::from_stream(stream))
+        .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -1723,6 +1750,108 @@ async fn post_obs_file_open_folder(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ObsFileSyncBody {
+    name: String,
+    sync_offset_sec: f64,
+    sync_source: Option<String>,
+    match_id: Option<String>,
+    dir: Option<String>,
+}
+
+async fn post_obs_file_sync(
+    State(state): State<AppState>,
+    Json(body): Json<ObsFileSyncBody>,
+) -> Response {
+    let Some(rel_path) = resolve_safe_rel_path(body.name.trim()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Invalid recording file name.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if !body.sync_offset_sec.is_finite() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Invalid sync offset value.".to_string(),
+                code: "INVALID_OFFSET".to_string(),
+            }),
+        )
+            .into_response();
+    }
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let Ok(canon_base) = std::fs::canonicalize(&base_dir) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "OBS output folder not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let Ok(canon_file) = std::fs::canonicalize(base_dir.join(rel_path)) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Recording file not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if !canon_file.starts_with(&canon_base) || !is_allowed_video_ext(&canon_file) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Unsupported recording file.".to_string(),
+                code: "UNSUPPORTED_TYPE".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
+    let source = body
+        .sync_source
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("manual")
+        .to_string();
+    let offset = (body.sync_offset_sec * 100.0).round() / 100.0;
+    let match_id = body.match_id.clone();
+
+    let res = tokio::task::spawn_blocking(move || {
+        ObsBridge::update_recording_sync(&canon_file, offset, &source, match_id.as_deref())
+    })
+    .await;
+
+    match res {
+        Ok(Ok(())) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "syncOffsetSec": offset })),
+        )
+            .into_response(),
+        Ok(Err(err)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiErrorBody {
+                error: err,
+                code: "SYNC_SAVE_FAILED".to_string(),
+            }),
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct StorageCleanupBody {
     cap_gb: u64,
     pinned_names: Option<Vec<String>>,
@@ -2069,6 +2198,7 @@ pub fn build_router(state: AppState) -> Router {
             header::CONTENT_RANGE,
             header::ACCEPT_RANGES,
             header::CONTENT_LENGTH,
+            header::ETAG,
         ]);
 
     Router::new()
@@ -2092,6 +2222,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/recorder/obs-file", get(get_obs_file))
         .route("/api/recorder/obs-file/delete", post(post_obs_file_delete))
         .route("/api/recorder/obs-file/rename", post(post_obs_file_rename))
+        .route("/api/recorder/obs-file/sync", post(post_obs_file_sync))
         .route("/api/recorder/obs-file/open-folder", post(post_obs_file_open_folder))
         .route("/api/recorder/remux-for-preview", post(post_recorder_remux_for_preview))
         .route("/api/config/desktop", get(get_config_desktop))

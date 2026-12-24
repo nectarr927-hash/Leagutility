@@ -37,6 +37,7 @@ struct ObsInner {
     sidecar_name: Option<String>,
     last_output_path: Option<String>,
     last_clip_path: Option<String>,
+    recording_started_at_ms: Option<i64>,
     width: u32,
     height: u32,
     fps: u32,
@@ -99,6 +100,7 @@ impl ObsBridge {
                 sidecar_name: None,
                 last_output_path: None,
                 last_clip_path: None,
+                recording_started_at_ms: None,
                 width: 1920,
                 height: 1080,
                 fps: 60,
@@ -1209,6 +1211,10 @@ impl ObsBridge {
         }
     }
 
+    pub async fn recording_started_at_ms(&self) -> Option<i64> {
+        self.inner.lock().await.recording_started_at_ms
+    }
+
     pub async fn start_recording(&self) -> Result<(), String> {
         if !self.probe_ws().await {
             self.try_launch_sidecar().await;
@@ -1221,13 +1227,21 @@ impl ObsBridge {
             ));
         }
         self.send_obs_request("StartRecord").await?;
-        self.inner.lock().await.recording = true;
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let mut guard = self.inner.lock().await;
+        guard.recording = true;
+        guard.recording_started_at_ms = Some(now_ms);
         Ok(())
     }
 
     pub async fn stop_recording(&self) -> Result<Option<String>, String> {
         if !self.probe_ws().await {
-            self.inner.lock().await.recording = false;
+            let mut guard = self.inner.lock().await;
+            guard.recording = false;
+            guard.recording_started_at_ms = None;
             return Err(format!(
                 "Native OBS engine is not running on {}:{}.",
                 self.host, self.port
@@ -1241,6 +1255,7 @@ impl ObsBridge {
         {
             let mut guard = self.inner.lock().await;
             guard.recording = false;
+            guard.recording_started_at_ms = None;
             if path.is_some() {
                 guard.last_output_path = path.clone();
             }
@@ -1293,10 +1308,22 @@ impl ObsBridge {
         video_path: &Path,
         parsed: &ParsedRiotMatch,
         bookmarks: Vec<u64>,
+        sync_offset_sec: Option<f64>,
+        sync_source: Option<String>,
+        recording_start_ms: Option<i64>,
+        capture_game_time_sec: Option<f64>,
     ) {
         let mut manifest_os = video_path.as_os_str().to_os_string();
         manifest_os.push(".leagutility.json");
         let manifest_path = PathBuf::from(manifest_os);
+
+        let existing = Self::read_recording_manifest(video_path);
+        let (final_offset, final_source) = match existing.as_ref() {
+            Some(ex) if ex.sync_source.as_deref() == Some("manual") && ex.sync_offset_sec.is_some() => {
+                (ex.sync_offset_sec, ex.sync_source.clone())
+            }
+            _ => (sync_offset_sec, sync_source),
+        };
 
         let manifest = RecordingMatchManifest {
             match_id: parsed.match_id.clone(),
@@ -1308,6 +1335,10 @@ impl ObsBridge {
             duration_sec: parsed.game_duration_sec,
             events: parsed.timeline_events.clone(),
             bookmarks,
+            sync_offset_sec: final_offset,
+            sync_source: final_source,
+            recording_start_ms,
+            capture_game_time_sec,
         };
 
         if let Ok(json_str) = serde_json::to_string_pretty(&manifest) {
@@ -1319,6 +1350,10 @@ impl ObsBridge {
         video_path: &Path,
         bookmarks: Vec<u64>,
         duration_sec: i64,
+        sync_offset_sec: Option<f64>,
+        sync_source: Option<String>,
+        recording_start_ms: Option<i64>,
+        capture_game_time_sec: Option<f64>,
     ) {
         let mut manifest_os = video_path.as_os_str().to_os_string();
         manifest_os.push(".leagutility.json");
@@ -1334,11 +1369,54 @@ impl ObsBridge {
             duration_sec: duration_sec.max(0),
             events: Vec::new(),
             bookmarks,
+            sync_offset_sec,
+            sync_source,
+            recording_start_ms,
+            capture_game_time_sec,
         };
 
         if let Ok(json_str) = serde_json::to_string_pretty(&manifest) {
             let _ = std::fs::write(manifest_path, json_str);
         }
+    }
+
+    pub fn update_recording_sync(
+        video_path: &Path,
+        sync_offset_sec: f64,
+        sync_source: &str,
+        match_id: Option<&str>,
+    ) -> Result<(), String> {
+        let mut manifest_os = video_path.as_os_str().to_os_string();
+        manifest_os.push(".leagutility.json");
+        let manifest_path = PathBuf::from(manifest_os);
+
+        let mut manifest = Self::read_recording_manifest(video_path).unwrap_or_else(|| {
+            RecordingMatchManifest {
+                match_id: match_id.unwrap_or_default().to_string(),
+                queue: "Recording".to_string(),
+                champion: String::new(),
+                result: String::new(),
+                kda: String::new(),
+                cs: 0,
+                duration_sec: 0,
+                events: Vec::new(),
+                bookmarks: Vec::new(),
+                sync_offset_sec: None,
+                sync_source: None,
+                recording_start_ms: None,
+                capture_game_time_sec: None,
+            }
+        });
+        if let Some(mid) = match_id.map(str::trim).filter(|s| !s.is_empty()) {
+            manifest.match_id = mid.to_string();
+        }
+        manifest.sync_offset_sec = Some(sync_offset_sec);
+        manifest.sync_source = Some(sync_source.to_string());
+
+        let json_str = serde_json::to_string_pretty(&manifest)
+            .map_err(|_| "Could not serialize recording sync metadata.".to_string())?;
+        std::fs::write(manifest_path, json_str)
+            .map_err(|_| "Could not write recording sync metadata to disk.".to_string())
     }
 
     pub fn read_recording_manifest(video_path: &Path) -> Option<RecordingMatchManifest> {
@@ -1541,6 +1619,8 @@ impl ObsBridge {
                     src_str.clone(),
                     "-c:v".to_string(),
                     hw.to_string(),
+                    "-g".to_string(),
+                    "60".to_string(),
                     "-pix_fmt".to_string(),
                     "yuv420p".to_string(),
                     "-c:a".to_string(),
@@ -1569,6 +1649,10 @@ impl ObsBridge {
                     "veryfast".to_string(),
                     "-crf".to_string(),
                     "23".to_string(),
+                    "-g".to_string(),
+                    "60".to_string(),
+                    "-keyint_min".to_string(),
+                    "60".to_string(),
                     "-pix_fmt".to_string(),
                     "yuv420p".to_string(),
                     "-c:a".to_string(),

@@ -90,6 +90,7 @@ pub struct RiotMatchMetadata {
 pub struct RiotMatchInfo {
     pub queue_id: i64,
     pub game_duration: i64,
+    pub game_start_timestamp: Option<i64>,
     pub game_end_timestamp: Option<i64>,
     pub game_version: Option<String>,
     #[serde(default)]

@@ -569,6 +569,12 @@ async function createServer() {
               kda: typeof manifest?.kda === 'string' ? manifest.kda : null,
               result: typeof manifest?.result === 'string' ? manifest.result : null,
               durationSec: typeof manifest?.durationSec === 'number' ? manifest.durationSec : null,
+              syncOffsetSec: typeof manifest?.syncOffsetSec === 'number' ? manifest.syncOffsetSec : null,
+              syncSource: typeof manifest?.syncSource === 'string' ? manifest.syncSource : null,
+              recordingStartMs:
+                typeof manifest?.recordingStartMs === 'number' ? manifest.recordingStartMs : null,
+              captureGameTimeSec:
+                typeof manifest?.captureGameTimeSec === 'number' ? manifest.captureGameTimeSec : null,
               bookmarks: Array.isArray(manifest?.bookmarks)
                 ? (manifest.bookmarks as number[]).filter((n) => typeof n === 'number')
                 : [],
@@ -585,6 +591,78 @@ async function createServer() {
       res.json({ dir: baseDir, exists: true, files });
     } catch {
       res.status(500).json({ error: 'Could not read OBS output folder.', code: 'OBS_DIR_ERROR' });
+    }
+  });
+
+  app.post('/api/recorder/obs-file/sync', (req: Request, res: Response) => {
+    if (!isLoopbackRequest(req)) {
+      res.status(403).json({
+        error: 'Recording sync settings can only be modified locally.',
+        code: 'LOOPBACK_ONLY',
+      });
+      return;
+    }
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\\/g, '/') : '';
+    const segments: string[] = rawName.split('/').filter(Boolean);
+    const validPath =
+      segments.length === 1 || (segments.length === 2 && segments[0] === 'Clips');
+    if (!rawName || !validPath || segments.some((s: string) => s === '..' || s === '.')) {
+      res.status(400).json({ error: 'Invalid recording file name.', code: 'INVALID_FILENAME' });
+      return;
+    }
+    const ext = path.extname(rawName).toLowerCase();
+    if (!VIDEO_EXTS.has(ext)) {
+      res.status(400).json({ error: 'Unsupported video file type.', code: 'UNSUPPORTED_TYPE' });
+      return;
+    }
+    const syncOffsetSec = Number(req.body?.syncOffsetSec);
+    if (!Number.isFinite(syncOffsetSec)) {
+      res.status(400).json({ error: 'Invalid sync offset value.', code: 'INVALID_OFFSET' });
+      return;
+    }
+    const syncSource =
+      typeof req.body?.syncSource === 'string' && req.body.syncSource.trim()
+        ? req.body.syncSource.trim()
+        : 'manual';
+    const matchId =
+      typeof req.body?.matchId === 'string' && req.body.matchId.trim()
+        ? req.body.matchId.trim()
+        : '';
+
+    const baseDir = resolveObsOutputDir(req.body?.dir);
+    const resolved = path.resolve(baseDir, ...segments);
+    if (!resolved.startsWith(baseDir + path.sep) || !fs.existsSync(resolved)) {
+      res.status(404).json({ error: 'Recording file not found.', code: 'NOT_FOUND' });
+      return;
+    }
+    const manifestPath = `${resolved}.leagutility.json`;
+    let manifest: Record<string, unknown> = {
+      matchId,
+      queue: 'Recording',
+      champion: '',
+      result: '',
+      kda: '',
+      cs: 0,
+      durationSec: 0,
+      events: [],
+      bookmarks: [],
+    };
+    if (fs.existsSync(manifestPath)) {
+      try {
+        manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+      } catch {
+        // Rewrite corrupted sidecar
+      }
+    }
+    if (matchId) manifest.matchId = matchId;
+    const roundedOffset = Math.round(syncOffsetSec * 100) / 100;
+    manifest.syncOffsetSec = roundedOffset;
+    manifest.syncSource = syncSource;
+    try {
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+      res.json({ ok: true, syncOffsetSec: roundedOffset });
+    } catch {
+      res.status(500).json({ error: 'Could not write recording sync metadata.', code: 'SYNC_SAVE_FAILED' });
     }
   });
 
@@ -619,8 +697,18 @@ async function createServer() {
 
     const stat = fs.statSync(resolved);
     const totalSize = stat.size;
+    const etag = `"${totalSize}-${Math.floor(stat.mtimeMs)}"`;
     const mime = getVideoMime(ext);
     const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    if (!rangeHeader && req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
 
     if (rangeHeader.startsWith('bytes=')) {
       const rangeVal = rangeHeader.slice('bytes='.length).trim();
@@ -659,7 +747,7 @@ async function createServer() {
           }
           requestedEnd = Math.min(Math.floor(parsedEnd), totalSize - 1);
         } else {
-          requestedEnd = Math.min(start + 4 * 1024 * 1024 - 1, totalSize - 1);
+          requestedEnd = Math.min(start + 8 * 1024 * 1024 - 1, totalSize - 1);
         }
       }
 
@@ -667,17 +755,15 @@ async function createServer() {
       const chunkSize = end - start + 1;
       res.status(206);
       res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
-      res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Content-Length', String(chunkSize));
       res.setHeader('Content-Type', mime);
-      fs.createReadStream(resolved, { start, end }).pipe(res);
+      fs.createReadStream(resolved, { start, end, highWaterMark: 256 * 1024 }).pipe(res);
       return;
     }
 
-    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Length', String(totalSize));
     res.setHeader('Content-Type', mime);
-    fs.createReadStream(resolved).pipe(res);
+    fs.createReadStream(resolved, { highWaterMark: 256 * 1024 }).pipe(res);
   });
 
   // Real Discord webhook proxy (strictly allowlisted to Discord webhook HTTPS URLs)
