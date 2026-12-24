@@ -25393,6 +25393,13 @@ async function createServer() {
   app.post("/api/recorder/obs-file/open-folder", (_req, res) => {
     res.json({ ok: false, desktopOnly: true });
   });
+  app.post("/api/recorder/remux-for-preview", (_req, res) => {
+    res.status(400).json({
+      ok: false,
+      error: "Repairing or converting recordings to H.264 MP4 runs natively inside the Windows desktop app using FFmpeg.",
+      code: "DESKTOP_ONLY"
+    });
+  });
   app.get("/api/riot/detect-client", (_req, res) => {
     const activeId = worker.getStatus().activeRiotId;
     if (activeId) {

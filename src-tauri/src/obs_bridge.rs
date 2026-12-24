@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -293,9 +294,9 @@ impl ObsBridge {
                 "FirstRun=false\n",
                 "\n",
                 "[BasicWindow]\n",
-                "SysTrayEnabled=true\n",
-                "SysTrayWhenStarted=true\n",
-                "MinimizeToTray=true\n",
+                "SysTrayEnabled=false\n",
+                "SysTrayWhenStarted=false\n",
+                "MinimizeToTray=false\n",
                 "WarnBeforeStartingStream=false\n",
                 "WarnBeforeStoppingStream=false\n",
                 "WarnBeforeStoppingRecord=false\n",
@@ -310,7 +311,7 @@ impl ObsBridge {
             "[General]\nName=Leagutility\n\n\
              [Video]\nBaseCX={width}\nBaseCY={height}\nOutputCX={width}\nOutputCY={height}\nFPSType=0\nFPSCommon={fps}\n\n\
              [Output]\nMode=Simple\n\n\
-             [SimpleOutput]\nFilePath={out_str}\nRecFormat2=fragmented_mp4\nRecEncoder={rec_encoder}\nRecQuality=Small\n\
+             [SimpleOutput]\nFilePath={out_str}\nRecFormat2=hybrid_mp4\nRecEncoder={rec_encoder}\nRecQuality=Small\n\
              VBitrate=8000\nABitrate=192\nRecRB=true\nRecRBTime={replay_sec}\nRecRBSize=512\n\n\
              [Audio]\nSampleRate=48000\nChannelSetup=Stereo\n"
         );
@@ -564,7 +565,6 @@ impl ObsBridge {
             }
             cmd.arg("--multi")
                 .arg("--disable-shutdown-check")
-                .arg("--minimize-to-tray")
                 .arg("--disable-updater")
                 .arg("--profile")
                 .arg("Leagutility")
@@ -580,9 +580,29 @@ impl ObsBridge {
         }
 
         if let Ok(child) = cmd.spawn() {
-            let mut guard = self.inner.lock().await;
-            guard.sidecar_name = Some(label.to_string());
-            guard.sidecar_child = Some(child);
+            let child_pid = child.id();
+            {
+                let mut guard = self.inner.lock().await;
+                guard.sidecar_name = Some(label.to_string());
+                guard.sidecar_child = Some(child);
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(pid) = child_pid {
+                tokio::spawn(async move {
+                    // Poll briefly so Qt's main window & any startup splash are hidden immediately
+                    // with zero taskbar button and zero system tray icon.
+                    let mut hidden_seen = 0u32;
+                    for attempt in 0..160u32 {
+                        tokio::time::sleep(std::time::Duration::from_millis(if attempt < 40 { 75 } else { 150 })).await;
+                        if hide_windows_for_pid(pid) > 0 {
+                            hidden_seen += 1;
+                            if hidden_seen >= 8 && attempt >= 45 {
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
         }
     }
 
@@ -831,6 +851,16 @@ impl ObsBridge {
                         "parameterCategory": "SimpleOutput",
                         "parameterName": "FilePath",
                         "parameterValue": out_str,
+                    })),
+                )
+                .await;
+            let _ = self
+                .send_obs_request_with_data(
+                    "SetProfileParameter",
+                    Some(json!({
+                        "parameterCategory": "SimpleOutput",
+                        "parameterName": "RecFormat2",
+                        "parameterValue": "hybrid_mp4",
                     })),
                 )
                 .await;
@@ -1342,6 +1372,180 @@ impl ObsBridge {
         Ok(out_path.to_string_lossy().to_string())
     }
 
+    /// Ensures a recorded file plays cleanly in Windows WebView2 (<video>):
+    /// probes codec via `ffmpeg -hide_banner -i`, remuxing losslessly when already H.264
+    /// or transcoding to H.264 yuv420p + AAC when encoded in HEVC/AV1/etc.
+    pub async fn remux_for_preview(
+        source_path: &Path,
+    ) -> Result<(PathBuf, &'static str), String> {
+        let Some(ffmpeg) = Self::find_ffmpeg_executable() else {
+            return Err("FFmpeg binary not found. Install FFmpeg or re-record with OBS H.264 MP4.".to_string());
+        };
+
+        let mut probe_cmd = Command::new(&ffmpeg);
+        probe_cmd
+            .arg("-hide_banner")
+            .arg("-i")
+            .arg(source_path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            probe_cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let probe_stderr = probe_cmd
+            .output()
+            .await
+            .map(|out| String::from_utf8_lossy(&out.stderr).to_ascii_lowercase())
+            .unwrap_or_default();
+
+        let is_h264 = probe_stderr.contains("video: h264");
+        let is_aac = probe_stderr.contains("audio: aac");
+
+        let parent = source_path
+            .parent()
+            .ok_or_else(|| "Invalid recording directory.".to_string())?;
+        let stem = source_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| "Invalid recording file name.".to_string())?;
+        let src_ext = source_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+
+        let final_path = parent.join(format!("{stem}.mp4"));
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let temp_path = parent.join(format!(".{stem}.preview_{ts}.mp4"));
+
+        let run_ffmpeg = |args: Vec<String>| {
+            let bin = ffmpeg.clone();
+            async move {
+                let mut cmd = Command::new(&bin);
+                cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::piped());
+                #[cfg(target_os = "windows")]
+                {
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+                cmd.status().await
+            }
+        };
+
+        let src_str = source_path.to_string_lossy().to_string();
+        let tmp_str = temp_path.to_string_lossy().to_string();
+        let mode: &'static str;
+
+        if is_h264 {
+            mode = "remux";
+            let mut args = vec!["-y".to_string(), "-i".to_string(), src_str.clone(), "-c:v".to_string(), "copy".to_string()];
+            if is_aac {
+                args.extend(["-c:a".to_string(), "copy".to_string()]);
+            } else {
+                args.extend(["-c:a".to_string(), "aac".to_string(), "-b:a".to_string(), "160k".to_string()]);
+            }
+            args.extend(["-movflags".to_string(), "+faststart".to_string(), tmp_str.clone()]);
+            let ok = run_ffmpeg(args).await.map(|s| s.success()).unwrap_or(false);
+            if !ok {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err("FFmpeg failed to remux the H.264 recording.".to_string());
+            }
+        } else {
+            mode = "transcode";
+            let gpu = Self::detect_auto_rec_encoder();
+            let hw_encoder = match gpu {
+                "nvenc" => Some("h264_nvenc"),
+                "amd" => Some("h264_amf"),
+                "qsv" => Some("h264_qsv"),
+                _ => None,
+            };
+            let mut ok = false;
+            if let Some(hw) = hw_encoder {
+                let args = vec![
+                    "-y".to_string(),
+                    "-i".to_string(),
+                    src_str.clone(),
+                    "-c:v".to_string(),
+                    hw.to_string(),
+                    "-pix_fmt".to_string(),
+                    "yuv420p".to_string(),
+                    "-c:a".to_string(),
+                    "aac".to_string(),
+                    "-b:a".to_string(),
+                    "160k".to_string(),
+                    "-movflags".to_string(),
+                    "+faststart".to_string(),
+                    tmp_str.clone(),
+                ];
+                ok = run_ffmpeg(args).await.map(|s| s.success()).unwrap_or(false);
+            }
+            if !ok {
+                let _ = std::fs::remove_file(&temp_path);
+                let args = vec![
+                    "-y".to_string(),
+                    "-i".to_string(),
+                    src_str,
+                    "-c:v".to_string(),
+                    "libx264".to_string(),
+                    "-preset".to_string(),
+                    "veryfast".to_string(),
+                    "-crf".to_string(),
+                    "23".to_string(),
+                    "-pix_fmt".to_string(),
+                    "yuv420p".to_string(),
+                    "-c:a".to_string(),
+                    "aac".to_string(),
+                    "-b:a".to_string(),
+                    "160k".to_string(),
+                    "-movflags".to_string(),
+                    "+faststart".to_string(),
+                    tmp_str,
+                ];
+                ok = run_ffmpeg(args).await.map(|s| s.success()).unwrap_or(false);
+            }
+            if !ok {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err("FFmpeg could not convert this video to H.264 MP4.".to_string());
+            }
+        }
+
+        let valid_size = std::fs::metadata(&temp_path).map(|m| m.len() > 0).unwrap_or(false);
+        if !valid_size {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err("Converted video file was empty.".to_string());
+        }
+
+        // Replace target atomically on disk and preserve sidecar manifest metadata
+        if src_ext == "mp4" {
+            let backup_path = parent.join(format!(".{stem}.orig_{ts}.mp4"));
+            let _ = std::fs::rename(source_path, &backup_path);
+            if std::fs::rename(&temp_path, &final_path).is_err() {
+                let _ = std::fs::rename(&backup_path, source_path);
+                let _ = std::fs::remove_file(&temp_path);
+                return Err("Could not replace the original recording file (it may be open elsewhere).".to_string());
+            }
+            let _ = std::fs::remove_file(&backup_path);
+        } else {
+            if std::fs::rename(&temp_path, &final_path).is_err() {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err("Could not save converted MP4 file.".to_string());
+            }
+            let old_manifest = format!("{}.leagutility.json", source_path.to_string_lossy());
+            let new_manifest = format!("{}.leagutility.json", final_path.to_string_lossy());
+            if Path::new(&old_manifest).exists() {
+                let _ = std::fs::rename(&old_manifest, &new_manifest);
+            }
+            let _ = std::fs::remove_file(source_path);
+        }
+
+        Ok((final_path, mode))
+    }
+
     pub async fn export_discord_compressed_clip(
         source_path: &Path,
         start_sec: f64,
@@ -1660,4 +1864,47 @@ impl ObsBridge {
             ffmpeg_available,
         }
     }
+}
+
+#[cfg(target_os = "windows")]
+fn hide_windows_for_pid(target_pid: u32) -> u32 {
+    use std::ffi::c_void;
+
+    const SW_HIDE: i32 = 0;
+
+    #[repr(C)]
+    struct HideCtx {
+        pid: u32,
+        hidden: u32,
+    }
+
+    extern "system" {
+        fn EnumWindows(
+            cb: Option<unsafe extern "system" fn(*mut c_void, isize) -> i32>,
+            lparam: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, process_id: *mut u32) -> u32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+        let ctx = &mut *(lparam as *mut HideCtx);
+        let mut win_pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut win_pid);
+        if win_pid == ctx.pid && IsWindowVisible(hwnd) != 0 {
+            ShowWindow(hwnd, SW_HIDE);
+            ctx.hidden += 1;
+        }
+        1
+    }
+
+    let mut ctx = HideCtx {
+        pid: target_pid,
+        hidden: 0,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), &mut ctx as *mut HideCtx as isize);
+    }
+    ctx.hidden
 }

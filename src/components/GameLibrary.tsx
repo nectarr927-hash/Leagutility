@@ -1,33 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  CheckSquare,
-  Download,
-  Film,
   FolderOpen,
-  LayoutGrid,
   Link2,
-  List,
   Loader2,
-  Pencil,
-  Pin,
   Play,
   RefreshCw,
   RotateCcw,
   Scissors,
   Search,
   Send,
-  Square,
   Trash2,
   Upload,
   Video,
-  X,
 } from 'lucide-react';
 import type { RiotSummonerProfile } from '../shared/riotTypes';
 import type { LocalVodMeta, MatchRecord } from '../types';
-import { getStreamUrl } from '../utils/apiClient';
 import { getSummonerIconUrl, useDDragonVersion } from '../utils/championIcons';
-import { formatBytes, getVodBlob } from '../utils/vodStorage';
+import { formatBytes } from '../utils/vodStorage';
 import { ChampionIcon, ItemIcon } from './ChampionIcon';
 import { ScoreRing } from './ScoreRing';
 
@@ -67,80 +56,6 @@ function formatDuration(sec: number): string {
   return `${m}:${s}`;
 }
 
-function formatTimestamp(ms: number): string {
-  try {
-    return new Date(ms).toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return '';
-  }
-}
-
-function VodPreview({
-  vod,
-  obsDir,
-}: {
-  vod: LocalVodMeta;
-  obsDir?: string;
-}) {
-  const [thumbUrl, setThumbUrl] = useState<string | null>(null);
-  const [thumbFailed, setThumbFailed] = useState(false);
-
-  const nativeStreamUrl = useMemo(() => {
-    if (!vod.nativeFileName) return null;
-    const params = new URLSearchParams({ name: vod.nativeFileName });
-    if (obsDir?.trim()) params.set('dir', obsDir.trim());
-    return `${getStreamUrl(`/api/recorder/obs-file?${params.toString()}`)}#t=0.5`;
-  }, [vod.nativeFileName, obsDir]);
-
-  useEffect(() => {
-    setThumbFailed(false);
-    if (nativeStreamUrl) {
-      setThumbUrl(nativeStreamUrl);
-      return;
-    }
-    let active = true;
-    let createdUrl: string | null = null;
-    void getVodBlob(vod.id)
-      .then((blob) => {
-        if (!active || !blob) return;
-        createdUrl = `${URL.createObjectURL(blob)}#t=0.5`;
-        setThumbUrl(createdUrl);
-      })
-      .catch(() => {
-        // Ignore IndexedDB read issues
-      });
-    return () => {
-      active = false;
-      if (createdUrl) URL.revokeObjectURL(createdUrl.split('#')[0]);
-    };
-  }, [vod.id, nativeStreamUrl]);
-
-  if (!thumbUrl || thumbFailed) {
-    return (
-      <div className="w-full h-full flex items-center justify-center bg-surface-dim text-on-surface-variant">
-        <Film className="w-7 h-7 opacity-40" aria-hidden="true" />
-      </div>
-    );
-  }
-
-  return (
-    <video
-      src={thumbUrl}
-      aria-label={vod.title}
-      preload="metadata"
-      muted
-      playsInline
-      onError={() => setThumbFailed(true)}
-      className="w-full h-full object-cover bg-black"
-    />
-  );
-}
-
 export function GameLibrary({
   matches,
   vods,
@@ -148,8 +63,8 @@ export function GameLibrary({
   linkedRiotId,
   summonerProfile,
   lookupLoading,
-  obsDir,
-  hotkeyRecord = 'F8',
+  obsDir: _obsDir,
+  hotkeyRecord: _hotkeyRecord = 'F8',
   onSyncAccount,
   onOpenSettings,
   onToggleRecording,
@@ -158,39 +73,12 @@ export function GameLibrary({
   onQuickSend,
   onDeleteMatch,
   onClearAllMatches,
-  onPlayVod,
-  onClipVod,
-  onDownloadVod,
-  onDeleteVod,
-  onBulkDeleteVods,
-  onRenameVod,
   onOpenFolder,
-  onTogglePinVod,
   onImportVideoFile,
-  onAttachVodToMatch,
 }: GameLibraryProps) {
   const ddVersion = useDDragonVersion();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [iconFailed, setIconFailed] = useState(false);
-  const [vodView, setVodView] = useState<'grid' | 'list'>('grid');
-  const [vodKindFilter, setVodKindFilter] = useState<'all' | 'matches' | 'clips'>('all');
-  const [selectMode, setSelectMode] = useState(false);
-  const [selectedVodIds, setSelectedVodIds] = useState<Set<string>>(() => new Set());
-
-  useEffect(() => {
-    if (selectedVodIds.size === 0) return;
-    const valid = new Set(vods.map((v) => v.id));
-    let changed = false;
-    const next = new Set<string>();
-    for (const id of selectedVodIds) {
-      if (valid.has(id)) next.add(id);
-      else changed = true;
-    }
-    if (changed) setSelectedVodIds(next);
-  }, [vods, selectedVodIds]);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [renamingVodId, setRenamingVodId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [queueFilter, setQueueFilter] = useState('All Queues');
   const [roleFilter, setRoleFilter] = useState('All Roles');
@@ -199,14 +87,10 @@ export function GameLibrary({
   const [confirmClear, setConfirmClear] = useState(false);
   const isLinked = Boolean(linkedRiotId || summonerProfile);
 
-  const toggleSelectVod = (vodId: string) => {
-    setSelectedVodIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(vodId)) next.delete(vodId);
-      else next.add(vodId);
-      return next;
-    });
-  };
+  const clipsAndUnlinkedCount = useMemo(
+    () => vods.filter((v) => v.isClip || !v.matchId).length,
+    [vods]
+  );
 
   const patchOptions = useMemo(() => {
     const unique = Array.from(new Set(matches.map((m) => `Patch ${m.patch}`)));
@@ -222,18 +106,6 @@ export function GameLibrary({
     const unique = Array.from(new Set(matches.map((m) => m.queue).filter(Boolean)));
     return ['All Queues', ...unique];
   }, [matches]);
-
-  const filteredVods = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return vods.filter((v) => {
-      if (vodKindFilter === 'clips' && !v.isClip) return false;
-      if (vodKindFilter === 'matches' && v.isClip) return false;
-      if (!q) return true;
-      const linked = matches.find((m) => m.id === v.matchId);
-      const text = `${v.title} ${v.champion ?? ''} ${v.kda ?? ''} ${linked?.champion ?? ''} ${linked?.queue ?? ''}`.toLowerCase();
-      return text.includes(q);
-    });
-  }, [vods, matches, searchQuery, vodKindFilter]);
 
   const filteredMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -413,95 +285,6 @@ export function GameLibrary({
                 </button>
               )}
 
-              {vods.length > 0 && (
-                <div
-                  className="inline-flex items-center p-0.5 rounded-lg bg-surface-container-low border border-outline-variant"
-                  role="group"
-                  aria-label="Recordings layout"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setVodView('list')}
-                    aria-label="List view"
-                    aria-pressed={vodView === 'list'}
-                    className={`inline-flex items-center justify-center w-7 h-7 rounded-md transition-colors cursor-pointer ${
-                      vodView === 'list'
-                        ? 'bg-surface-container-high text-on-surface'
-                        : 'text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVodView('grid')}
-                    aria-label="Grid view"
-                    aria-pressed={vodView === 'grid'}
-                    className={`inline-flex items-center justify-center w-7 h-7 rounded-md transition-colors cursor-pointer ${
-                      vodView === 'grid'
-                        ? 'bg-surface-container-high text-on-surface'
-                        : 'text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-
-              {vods.length > 0 && (
-                selectMode ? (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={selectedVodIds.size === 0 || bulkDeleting}
-                      onClick={async () => {
-                        if (selectedVodIds.size === 0) return;
-                        setBulkDeleting(true);
-                        try {
-                          const ids = Array.from(selectedVodIds);
-                          if (onBulkDeleteVods) {
-                            await onBulkDeleteVods(ids);
-                          } else {
-                            ids.forEach((id) => onDeleteVod(id));
-                          }
-                          setSelectedVodIds(new Set());
-                          setSelectMode(false);
-                        } finally {
-                          setBulkDeleting(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-error text-on-error disabled:opacity-50 text-[12px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>
-                        {bulkDeleting
-                          ? 'Deleting…'
-                          : `Delete (${selectedVodIds.size})`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectMode(false);
-                        setSelectedVodIds(new Set());
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-[12px] font-semibold text-on-surface-variant hover:text-on-surface cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setSelectMode(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-primary transition-colors cursor-pointer whitespace-nowrap text-[12px] font-semibold"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Select</span>
-                  </button>
-                )
-              )}
-
               <button
                 type="button"
                 onClick={onOpenClips}
@@ -509,6 +292,11 @@ export function GameLibrary({
               >
                 <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Clips</span>
+                {clipsAndUnlinkedCount > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.5 rounded bg-primary-tint border border-primary/40 font-mono text-[10px] leading-none text-on-primary-tint tabular-nums">
+                    {clipsAndUnlinkedCount}
+                  </span>
+                )}
               </button>
             </div>
           </div>
@@ -570,492 +358,6 @@ export function GameLibrary({
           )}
         </div>
 
-        {/* Local Recordings (4-col Thumbnail Grid or List) */}
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-3">
-              <h2 className="font-headline text-[14px] font-semibold text-on-surface">
-                Recordings
-              </h2>
-              {vods.length > 0 && (
-                <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-surface-container-low border border-outline-variant">
-                  {(
-                    [
-                      { id: 'all', label: 'All' },
-                      { id: 'matches', label: 'Full Matches' },
-                      { id: 'clips', label: 'Clips' },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setVodKindFilter(tab.id)}
-                      className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
-                        vodKindFilter === tab.id
-                          ? 'bg-surface-container-high text-on-surface'
-                          : 'text-on-surface-variant hover:text-on-surface'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
-              {filteredVods.length} {filteredVods.length === 1 ? 'recording' : 'recordings'}
-            </span>
-          </div>
-
-          {vods.length === 0 ? (
-            <div className="rounded-lg bg-surface-container-lowest border border-outline-variant px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Film className="w-4 h-4 text-on-surface-variant shrink-0" aria-hidden="true" />
-                <p className="text-[13px] text-on-surface-variant truncate">
-                  No local recordings yet — press <kbd className="font-mono text-on-surface">{hotkeyRecord}</kbd> to capture or import a video file.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onToggleRecording}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                  isRecording
-                    ? 'bg-error-container text-on-error-container border border-error'
-                    : 'bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container'
-                }`}
-              >
-                <Video className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{isRecording ? 'Stop Recording' : 'Start Capture'}</span>
-              </button>
-            </div>
-          ) : filteredVods.length === 0 ? (
-            <p className="text-[12px] text-on-surface-variant py-2">
-              No recordings match your search.
-            </p>
-          ) : vodView === 'grid' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-              {filteredVods.map((vod) => {
-                const linkedMatch = matches.find((m) => m.id === vod.matchId);
-                const champName = linkedMatch?.champion ?? vod.champion ?? null;
-                const resultStr = linkedMatch?.result ?? vod.result ?? null;
-                const isWin = resultStr === 'Victory';
-                const isSelected = selectedVodIds.has(vod.id);
-                const isRenaming = renamingVodId === vod.id;
-                return (
-                  <article key={vod.id} className="group flex flex-col gap-2">
-                    <div
-                      className={`relative aspect-video rounded-lg overflow-hidden bg-surface-dim border transition-colors ${
-                        isSelected
-                          ? 'border-primary ring-2 ring-primary/40'
-                          : 'border-outline-variant group-hover:border-primary/70'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          selectMode ? toggleSelectVod(vod.id) : onPlayVod(vod.id)
-                        }
-                        aria-label={selectMode ? `Select ${vod.title}` : `Play ${vod.title}`}
-                        className="w-full h-full block cursor-pointer"
-                      >
-                        <VodPreview vod={vod} obsDir={obsDir} />
-                      </button>
-
-                      {/* Selection checkbox overlay */}
-                      {selectMode && (
-                        <button
-                          type="button"
-                          onClick={() => toggleSelectVod(vod.id)}
-                          aria-label={isSelected ? `Deselect ${vod.title}` : `Select ${vod.title}`}
-                          className={`absolute top-2 left-2 p-1 rounded border transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-primary border-primary text-on-primary'
-                              : 'bg-black/80 border-white/30 text-white'
-                          }`}
-                        >
-                          {isSelected ? (
-                            <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                          ) : (
-                            <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
-
-                      {/* Top-left Clip badge */}
-                      {!selectMode && vod.isClip && (
-                        <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-primary/90 text-on-primary font-mono text-[10px] font-semibold pointer-events-none">
-                          CLIP
-                        </span>
-                      )}
-
-                      {/* Bottom-left linked match champion badge */}
-                      {champName && (
-                        <div className="absolute bottom-2 left-2 pointer-events-none">
-                          <ChampionIcon
-                            championName={champName}
-                            className="w-6 h-6 border border-black/60 shadow"
-                            roundedClass="rounded"
-                          />
-                        </div>
-                      )}
-
-                      {/* Bottom-right duration badge */}
-                      <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white font-mono text-[11px] font-semibold tabular-nums pointer-events-none">
-                        {vod.durationSec > 0 ? formatDuration(vod.durationSec) : vod.nativeFileName ? 'MP4' : '00:00'}
-                      </span>
-
-                      {/* Top-right hover quick actions */}
-                      {!selectMode && (
-                        <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                          <button
-                            type="button"
-                            onClick={() => onClipVod(vod.id)}
-                            aria-label={`Clip ${vod.title}`}
-                            title="Open in Clip Editor"
-                            className="p-1.5 rounded bg-black/80 text-white hover:bg-primary transition-colors cursor-pointer"
-                          >
-                            <Scissors className="w-3 h-3" aria-hidden="true" />
-                          </button>
-                          {vod.nativeFileName && onRenameVod && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingVodId(vod.id);
-                                setRenameDraft(
-                                  vod.nativeFileName
-                                    ?.replace(/^Clips\//, '')
-                                    .replace(/\.[^.]+$/, '') ?? vod.title
-                                );
-                              }}
-                              aria-label={`Rename ${vod.title}`}
-                              title="Rename file"
-                              className="p-1.5 rounded bg-black/80 text-white hover:bg-primary transition-colors cursor-pointer"
-                            >
-                              <Pencil className="w-3 h-3" aria-hidden="true" />
-                            </button>
-                          )}
-                          {vod.nativeFileName && onOpenFolder && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenFolder(vod.nativeFileName)}
-                              aria-label={`Show ${vod.title} in folder`}
-                              title="Reveal in folder"
-                              className="p-1.5 rounded bg-black/80 text-white hover:bg-primary transition-colors cursor-pointer"
-                            >
-                              <FolderOpen className="w-3 h-3" aria-hidden="true" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onTogglePinVod(vod.id)}
-                            aria-label={vod.pinned ? `Unpin ${vod.title}` : `Pin ${vod.title}`}
-                            title={vod.pinned ? 'Unpin' : 'Pin'}
-                            className={`p-1.5 rounded transition-colors cursor-pointer ${
-                              vod.pinned
-                                ? 'bg-primary text-on-primary'
-                                : 'bg-black/80 text-white hover:bg-primary'
-                            }`}
-                          >
-                            <Pin className="w-3 h-3" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDownloadVod(vod)}
-                            aria-label={`Download ${vod.title}`}
-                            title="Download"
-                            className="p-1.5 rounded bg-black/80 text-white hover:bg-primary transition-colors cursor-pointer"
-                          >
-                            <Download className="w-3 h-3" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteVod(vod.id)}
-                            aria-label={`Delete ${vod.title}`}
-                            title="Delete"
-                            className="p-1.5 rounded bg-black/80 text-white hover:bg-error transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" aria-hidden="true" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {isRenaming && onRenameVod ? (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          if (!renameDraft.trim()) return;
-                          await onRenameVod(vod, renameDraft.trim());
-                          setRenamingVodId(null);
-                        }}
-                        className="flex items-center gap-1"
-                      >
-                        <input
-                          type="text"
-                          value={renameDraft}
-                          onChange={(e) => setRenameDraft(e.target.value)}
-                          aria-label="New file name"
-                          autoFocus
-                          className="flex-1 min-w-0 px-2 py-1 rounded bg-surface-container-low border border-primary text-[12px] text-on-surface focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          aria-label="Save name"
-                          className="p-1 rounded bg-primary text-on-primary cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRenamingVodId(null)}
-                          aria-label="Cancel rename"
-                          className="p-1 rounded bg-surface-container-low border border-outline-variant text-on-surface-variant cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </form>
-                    ) : (
-                      <div className="flex items-start justify-between gap-2 px-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            selectMode ? toggleSelectVod(vod.id) : onPlayVod(vod.id)
-                          }
-                          className="min-w-0 text-left cursor-pointer"
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            {resultStr && (
-                              <span
-                                className={`text-[12px] font-semibold shrink-0 ${
-                                  isWin ? 'text-win' : 'text-loss'
-                                }`}
-                              >
-                                {isWin ? 'Win' : 'Loss'} ·
-                              </span>
-                            )}
-                            <span className="text-[13px] font-semibold text-on-surface truncate group-hover:text-primary transition-colors">
-                              {linkedMatch
-                                ? `${linkedMatch.queue} · ${linkedMatch.champion}`
-                                : champName
-                                  ? `${champName}${vod.kda ? ` · ${vod.kda}` : ''}`
-                                  : vod.title}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-on-surface-variant tabular-nums truncate">
-                            {formatTimestamp(vod.createdAt)} · {formatBytes(vod.sizeBytes)}
-                            {vod.nativeFileName ? ' · Local PC' : ''}
-                            {vod.pinned ? ' · Pinned' : ''}
-                          </p>
-                        </button>
-
-                        {matches.length > 0 && !selectMode && (
-                          <select
-                            aria-label="Link recording to match"
-                            value={vod.matchId ?? ''}
-                            onChange={(e) => {
-                              if (e.target.value) onAttachVodToMatch(vod.id, e.target.value);
-                            }}
-                            className="px-1.5 py-0.5 rounded bg-surface-container-low border border-outline-variant font-mono text-[10px] text-on-surface-variant focus:border-primary focus:outline-none cursor-pointer max-w-[110px]"
-                          >
-                            <option value="">Link match</option>
-                            {matches.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.champion} · {m.kills}/{m.deaths}/{m.assists}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {filteredVods.map((vod) => {
-                const isSelected = selectedVodIds.has(vod.id);
-                const isRenaming = renamingVodId === vod.id;
-                return (
-                  <article
-                    key={vod.id}
-                    className={`rounded-lg bg-surface-container-lowest border p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
-                      isSelected ? 'border-primary ring-1 ring-primary/40' : 'border-outline-variant'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {selectMode && (
-                        <button
-                          type="button"
-                          onClick={() => toggleSelectVod(vod.id)}
-                          aria-label={isSelected ? `Deselect ${vod.title}` : `Select ${vod.title}`}
-                          className={`p-1 rounded border cursor-pointer shrink-0 ${
-                            isSelected
-                              ? 'bg-primary border-primary text-on-primary'
-                              : 'bg-surface-container-low border-outline-variant text-on-surface-variant'
-                          }`}
-                        >
-                          {isSelected ? (
-                            <CheckSquare className="w-4 h-4" aria-hidden="true" />
-                          ) : (
-                            <Square className="w-4 h-4" aria-hidden="true" />
-                          )}
-                        </button>
-                      )}
-                      <div className="w-20 aspect-video rounded overflow-hidden bg-surface-dim border border-outline-variant shrink-0 relative">
-                        <VodPreview vod={vod} obsDir={obsDir} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        {isRenaming && onRenameVod ? (
-                          <form
-                            onSubmit={async (e) => {
-                              e.preventDefault();
-                              if (!renameDraft.trim()) return;
-                              await onRenameVod(vod, renameDraft.trim());
-                              setRenamingVodId(null);
-                            }}
-                            className="flex items-center gap-1.5"
-                          >
-                            <input
-                              type="text"
-                              value={renameDraft}
-                              onChange={(e) => setRenameDraft(e.target.value)}
-                              aria-label="New file name"
-                              autoFocus
-                              className="px-2 py-1 rounded bg-surface-container-low border border-primary text-[12px] text-on-surface focus:outline-none"
-                            />
-                            <button
-                              type="submit"
-                              aria-label="Save name"
-                              className="p-1 rounded bg-primary text-on-primary cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setRenamingVodId(null)}
-                              aria-label="Cancel rename"
-                              className="p-1 rounded bg-surface-container-low border border-outline-variant text-on-surface-variant cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          </form>
-                        ) : (
-                          <>
-                            <p className="font-headline text-[14px] font-semibold text-on-surface truncate">
-                              {vod.title}
-                            </p>
-                            <p className="font-mono text-[11px] text-on-surface-variant tabular-nums truncate">
-                              {formatTimestamp(vod.createdAt)} · {formatDuration(vod.durationSec)} ·{' '}
-                              {formatBytes(vod.sizeBytes)} · {vod.resolution} {vod.fps}fps
-                              {vod.nativeFileName ? ' · Local PC' : ''}
-                              {vod.pinned ? ' · Pinned' : ''}
-                            </p>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {matches.length > 0 && (
-                        <select
-                          aria-label="Link recording to match"
-                          value={vod.matchId ?? ''}
-                          onChange={(e) => {
-                            if (e.target.value) onAttachVodToMatch(vod.id, e.target.value);
-                          }}
-                          className="px-2.5 py-1.5 rounded-md bg-surface-container-low border border-outline-variant font-mono text-[11px] text-on-surface-variant focus:border-primary focus:text-on-surface focus:outline-none cursor-pointer"
-                        >
-                          <option value="">Unlinked</option>
-                          {matches.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.champion} · {m.kills}/{m.deaths}/{m.assists}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => onPlayVod(vod.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container text-[12px] font-semibold cursor-pointer"
-                      >
-                        <Play className="w-3 h-3 fill-current" aria-hidden="true" />
-                        <span>Watch</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onClipVod(vod.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[12px] font-semibold cursor-pointer"
-                      >
-                        <Scissors className="w-3 h-3" aria-hidden="true" />
-                        <span>Clip</span>
-                      </button>
-                      {vod.nativeFileName && onRenameVod && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRenamingVodId(vod.id);
-                            setRenameDraft(
-                              vod.nativeFileName
-                                ?.replace(/^Clips\//, '')
-                                .replace(/\.[^.]+$/, '') ?? vod.title
-                            );
-                          }}
-                          aria-label={`Rename ${vod.title}`}
-                          title="Rename file"
-                          className="inline-flex items-center justify-center p-1.5 rounded-md bg-surface-container-low border border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-primary cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                      {vod.nativeFileName && onOpenFolder && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenFolder(vod.nativeFileName)}
-                          aria-label={`Reveal ${vod.title} in folder`}
-                          title="Reveal in folder"
-                          className="inline-flex items-center justify-center p-1.5 rounded-md bg-surface-container-low border border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-primary cursor-pointer"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onDownloadVod(vod)}
-                        aria-label={`Download ${vod.title}`}
-                        className="inline-flex items-center justify-center p-1.5 rounded-md bg-surface-container-low border border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-primary cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onTogglePinVod(vod.id)}
-                        aria-label={vod.pinned ? `Unpin ${vod.title}` : `Pin ${vod.title}`}
-                        className={`inline-flex items-center justify-center p-1.5 rounded-md border transition-colors cursor-pointer ${
-                          vod.pinned
-                            ? 'bg-primary-tint border-primary text-on-primary-tint'
-                            : 'bg-surface-container-low border-outline-variant text-on-surface-variant hover:text-on-surface hover:border-primary'
-                        }`}
-                      >
-                        <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteVod(vod.id)}
-                        aria-label={`Delete ${vod.title}`}
-                        className="inline-flex items-center justify-center p-1.5 rounded-md bg-surface-container-low border border-outline-variant text-on-surface-variant hover:text-error hover:border-error cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
         {/* Match History */}
         <section className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1090,6 +392,18 @@ export function GameLibrary({
                     </strong>
                   </span>
                 </div>
+              )}
+              {clipsAndUnlinkedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onOpenClips}
+                  className="inline-flex items-center gap-1.5 text-[12px] text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    {clipsAndUnlinkedCount} clip{clipsAndUnlinkedCount === 1 ? '' : 's'} / unlinked in Clips
+                  </span>
+                </button>
               )}
             </div>
 
@@ -1253,9 +567,21 @@ export function GameLibrary({
                           <span className="font-headline text-[14px] font-semibold text-on-surface truncate group-hover:text-primary transition-colors">
                             {match.champion}
                           </span>
-                          {linkedVod && (
-                            <span className="font-mono text-[10px] text-on-primary-tint">
-                              VOD attached
+                          {linkedVod ? (
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-on-primary-tint tabular-nums truncate">
+                              <Play className="w-2.5 h-2.5 fill-current shrink-0" aria-hidden="true" />
+                              <span>
+                                {linkedVod.durationSec > 0
+                                  ? `${formatDuration(linkedVod.durationSec)} · `
+                                  : ''}
+                                {linkedVod.sizeBytes > 0
+                                  ? formatBytes(linkedVod.sizeBytes)
+                                  : 'Recorded'}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[10px] text-on-surface-variant/70">
+                              No recording
                             </span>
                           )}
                         </div>
@@ -1328,9 +654,14 @@ export function GameLibrary({
                         <button
                           type="button"
                           onClick={() => onOpenReplay(match.id)}
-                          className="px-2.5 py-1.5 rounded-md bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary hover:bg-primary hover:text-on-primary transition-colors text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border transition-colors text-[12px] font-semibold cursor-pointer whitespace-nowrap ${
+                            linkedVod
+                              ? 'bg-primary text-on-primary border-primary hover:bg-primary-container hover:text-on-primary-container'
+                              : 'bg-surface-container-low border-outline-variant text-on-surface hover:border-primary hover:bg-primary hover:text-on-primary'
+                          }`}
                         >
-                          Replay
+                          {linkedVod && <Play className="w-3 h-3 fill-current" aria-hidden="true" />}
+                          <span>{linkedVod ? 'Watch Replay' : 'Analytics'}</span>
                         </button>
                         <button
                           type="button"

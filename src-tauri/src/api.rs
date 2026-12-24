@@ -615,6 +615,96 @@ async fn post_recorder_clip_export(
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemuxPreviewBody {
+    name: String,
+    dir: Option<String>,
+}
+
+async fn post_recorder_remux_for_preview(
+    State(state): State<AppState>,
+    Json(body): Json<RemuxPreviewBody>,
+) -> Response {
+    let Some(rel) = resolve_safe_rel_path(&body.name) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Invalid recording file name.".to_string(),
+                code: "INVALID_FILENAME".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let base_dir = match body.dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => PathBuf::from(custom),
+        None => state.desktop.current_obs_dir(),
+    };
+    let Ok(canon_base) = std::fs::canonicalize(&base_dir) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Recordings folder not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    let Ok(canon_source) = std::fs::canonicalize(base_dir.join(&rel)) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(ApiErrorBody {
+                error: "Recording file not found.".to_string(),
+                code: "NOT_FOUND".to_string(),
+            }),
+        )
+            .into_response();
+    };
+    if !canon_source.starts_with(&canon_base) || !is_allowed_video_ext(&canon_source) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                error: "Unsupported or disallowed recording file.".to_string(),
+                code: "UNSUPPORTED_TYPE".to_string(),
+            }),
+        )
+            .into_response();
+    }
+
+    match ObsBridge::remux_for_preview(&canon_source).await {
+        Ok((out_path, mode)) => {
+            let rel_name = out_path
+                .strip_prefix(&canon_base)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| {
+                    out_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| body.name.clone())
+                });
+            let size_bytes = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "name": rel_name,
+                    "sizeBytes": size_bytes,
+                    "mode": mode,
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiErrorBody {
+                error: err,
+                code: "REMUX_FAILED".to_string(),
+            }),
+        )
+            .into_response(),
+    }
+}
+
 async fn get_config_desktop(State(state): State<AppState>) -> impl IntoResponse {
     let autostart = *state
         .desktop
@@ -1918,6 +2008,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/recorder/obs-file/delete", post(post_obs_file_delete))
         .route("/api/recorder/obs-file/rename", post(post_obs_file_rename))
         .route("/api/recorder/obs-file/open-folder", post(post_obs_file_open_folder))
+        .route("/api/recorder/remux-for-preview", post(post_recorder_remux_for_preview))
         .route("/api/config/desktop", get(get_config_desktop))
         .route("/api/config/riot-key", post(post_config_riot_key))
         .route("/api/desktop/settings", post(post_desktop_settings))

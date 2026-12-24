@@ -1,23 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   Download,
   Film,
+  FolderOpen,
+  LayoutGrid,
   Loader2,
   Pause,
+  Pencil,
   Play,
   Plus,
   Scissors,
   Send,
   Settings,
+  Trash2,
+  Upload,
   Video,
+  Wrench,
+  X,
 } from 'lucide-react';
 import { DISCORD_CHANNELS } from '../data/mockData';
 import type { EventCategory, LocalVodMeta, MatchRecord, TimelineEvent } from '../types';
-import { formatBytes } from '../utils/vodStorage';
-import { EventIcon } from './ChampionIcon';
+import { getStreamUrl } from '../utils/apiClient';
+import { formatBytes, getVodBlob } from '../utils/vodStorage';
+import { ChampionIcon, EventIcon } from './ChampionIcon';
 
 interface ClipEditorProps {
   match: MatchRecord | null;
@@ -46,6 +55,107 @@ interface ClipEditorProps {
   onNotify: (msg: string) => void;
   hotkeyRecord?: string;
   hotkeyBookmark?: string;
+  vods?: LocalVodMeta[];
+  matches?: MatchRecord[];
+  obsDir?: string;
+  onSelectVod?: (vodId: string) => void;
+  onAttachVodToMatch?: (vodId: string, matchId: string) => void;
+  onRenameVod?: (vod: LocalVodMeta, newTitle: string) => Promise<void>;
+  onOpenFolder?: (nativeFileName?: string) => void;
+  onDeleteVod?: (vodId: string) => void;
+  onImportVideoFile?: (file: File) => void;
+  repairingVodId?: string | null;
+  onRepairVod?: (vod: LocalVodMeta) => Promise<void>;
+}
+
+function formatClipDate(ms: number): string {
+  try {
+    return new Date(ms).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function ClipThumbPreview({
+  vod,
+  obsDir,
+  champion,
+  onThumbError,
+}: {
+  vod: LocalVodMeta;
+  obsDir?: string;
+  champion?: string;
+  onThumbError: (failed: boolean) => void;
+}) {
+  const [thumbUrl, setThumbUrl] = useState<string | null>(null);
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  const nativeStreamUrl = useMemo(() => {
+    if (!vod.nativeFileName) return null;
+    const params = new URLSearchParams({ name: vod.nativeFileName });
+    if (obsDir?.trim()) params.set('dir', obsDir.trim());
+    return `${getStreamUrl(`/api/recorder/obs-file?${params.toString()}`)}#t=0.5`;
+  }, [vod.nativeFileName, obsDir]);
+
+  useEffect(() => {
+    setThumbFailed(false);
+    onThumbError(false);
+    if (nativeStreamUrl) {
+      setThumbUrl(nativeStreamUrl);
+      return;
+    }
+    let active = true;
+    let createdUrl: string | null = null;
+    void getVodBlob(vod.id)
+      .then((blob) => {
+        if (!active || !blob) return;
+        createdUrl = `${URL.createObjectURL(blob)}#t=0.5`;
+        setThumbUrl(createdUrl);
+      })
+      .catch(() => {
+        // Ignore IndexedDB read issues
+      });
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl.split('#')[0]);
+    };
+  }, [vod.id, nativeStreamUrl]);
+
+  if (!thumbUrl || thumbFailed) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-surface-dim text-on-surface-variant">
+        {champion ? (
+          <ChampionIcon
+            championName={champion}
+            className="w-10 h-10 border border-outline-variant opacity-80"
+            roundedClass="rounded-md"
+          />
+        ) : (
+          <Film className="w-7 h-7 opacity-40" aria-hidden="true" />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <video
+      src={thumbUrl}
+      aria-label={vod.title}
+      preload="metadata"
+      muted
+      playsInline
+      onError={() => {
+        setThumbFailed(true);
+        onThumbError(true);
+      }}
+      className="w-full h-full object-cover bg-black"
+    />
+  );
 }
 
 const BASE_CATEGORIES: { key: EventCategory; label: string }[] = [
@@ -82,6 +192,17 @@ export function ClipEditor({
   onNotify,
   hotkeyRecord = 'F8',
   hotkeyBookmark = 'F9',
+  vods = [],
+  matches = [],
+  obsDir,
+  onSelectVod,
+  onAttachVodToMatch,
+  onRenameVod,
+  onOpenFolder,
+  onDeleteVod,
+  onImportVideoFile,
+  repairingVodId,
+  onRepairVod,
 }: ClipEditorProps) {
   const CATEGORY_ORDER = useMemo(
     () =>
@@ -112,8 +233,38 @@ export function ClipEditor({
     duration: string;
     count: number;
   } | null>(null);
+  const [tabMode, setTabMode] = useState<'library' | 'editor'>(() =>
+    activeVod ? 'editor' : 'library'
+  );
+  const [libraryFilter, setLibraryFilter] = useState<'unlinked' | 'clips' | 'all'>('all');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [failedThumbIds, setFailedThumbIds] = useState<Set<string>>(() => new Set());
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const clipsAndUnlinked = useMemo(
+    () => vods.filter((v) => v.isClip || !v.matchId),
+    [vods]
+  );
+
+  const filteredLibrary = useMemo(() => {
+    if (libraryFilter === 'clips') return clipsAndUnlinked.filter((v) => v.isClip);
+    if (libraryFilter === 'unlinked') return clipsAndUnlinked.filter((v) => !v.matchId && !v.isClip);
+    return clipsAndUnlinked;
+  }, [clipsAndUnlinked, libraryFilter]);
+
+  const setThumbFailed = (id: string, failed: boolean) => {
+    setFailedThumbIds((prev) => {
+      const has = prev.has(id);
+      if (failed === has) return prev;
+      const next = new Set(prev);
+      if (failed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
 
   useEffect(() => {
     setClipTitle(activeVod?.title ?? match?.clipTitle ?? 'Gameplay Clip');
@@ -361,8 +512,66 @@ export function ClipEditor({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {activeVod && activeVod.nativeFileName && onExportNativeClip ? (
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div
+            className="inline-flex items-center p-0.5 rounded-lg bg-surface-container-low border border-outline-variant"
+            role="group"
+            aria-label="Clips view mode"
+          >
+            <button
+              type="button"
+              onClick={() => setTabMode('library')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-semibold transition-colors cursor-pointer ${
+                tabMode === 'library'
+                  ? 'bg-surface-container-high text-on-surface'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Library</span>
+              {clipsAndUnlinked.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-primary-tint border border-primary/40 font-mono text-[10px] leading-none text-on-primary-tint tabular-nums">
+                  {clipsAndUnlinked.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTabMode('editor')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-semibold transition-colors cursor-pointer ${
+                tabMode === 'editor'
+                  ? 'bg-surface-container-high text-on-surface'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Editor</span>
+            </button>
+          </div>
+          {tabMode === 'library' && onImportVideoFile && (
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept="video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onImportVideoFile(file);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => importInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary transition-colors text-[12px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Import Video</span>
+              </button>
+            </>
+          )}
+          {tabMode === 'editor' && activeVod && activeVod.nativeFileName && onExportNativeClip ? (
             <button
               type="button"
               disabled={Boolean(exportingClip) || selectedDurationSec <= 0}
@@ -379,7 +588,7 @@ export function ClipEditor({
               <span>{exportingClip ? 'Exporting Clip…' : 'Save Trimmed Clip'}</span>
             </button>
           ) : null}
-          {activeVod && (
+          {tabMode === 'editor' && activeVod && (
             <button
               type="button"
               onClick={() => onDownloadVod(activeVod)}
@@ -393,6 +602,234 @@ export function ClipEditor({
       </header>
 
       <main className="flex-1 w-full px-5 py-4 pb-16 max-w-[1600px]">
+        {tabMode === 'library' ? (
+          <section className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
+                <h2 className="font-headline text-[15px] font-semibold text-on-surface">
+                  Clips & Unlinked Recordings
+                </h2>
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-surface-container-low border border-outline-variant">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'clips', label: 'Clips' },
+                      { id: 'unlinked', label: 'Unlinked' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setLibraryFilter(f.id)}
+                      className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        libraryFilter === f.id
+                          ? 'bg-surface-container-high text-on-surface'
+                          : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                {filteredLibrary.length} {filteredLibrary.length === 1 ? 'item' : 'items'}
+              </span>
+            </div>
+
+            {filteredLibrary.length === 0 ? (
+              <div className="rounded-lg bg-surface-container-lowest border border-outline-variant p-12 flex flex-col items-center justify-center text-center gap-3">
+                <Scissors className="w-8 h-8 text-on-surface-variant/60" aria-hidden="true" />
+                <div className="flex flex-col gap-1 max-w-md">
+                  <p className="font-headline text-[15px] font-semibold text-on-surface">
+                    No clips or unlinked recordings here
+                  </p>
+                  <p className="text-[12px] text-on-surface-variant">
+                    Matched full-game recordings live directly inside Match History on the Games tab. Saved clips, manual captures, and unlinked videos appear here.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleRecording}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-on-primary text-[12px] font-semibold cursor-pointer"
+                >
+                  <Video className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {isRecording ? `Stop Recording (${hotkeyRecord})` : `Record Manually (${hotkeyRecord})`}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {filteredLibrary.map((vod) => {
+                  const thumbBroken = failedThumbIds.has(vod.id);
+                  const isRepairing = repairingVodId === vod.id;
+                  const isRenaming = renamingId === vod.id;
+                  return (
+                    <article key={vod.id} className="group flex flex-col gap-2 min-w-0">
+                      <div className="relative aspect-video rounded-lg overflow-hidden bg-surface-dim border border-outline-variant group-hover:border-primary/70 transition-colors">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectVod?.(vod.id);
+                            setTabMode('editor');
+                          }}
+                          aria-label={`Open ${vod.title} in Clip Editor`}
+                          className="absolute inset-0 w-full h-full cursor-pointer"
+                        >
+                          <ClipThumbPreview
+                            vod={vod}
+                            obsDir={obsDir}
+                            champion={vod.champion}
+                            onThumbError={(failed) => setThumbFailed(vod.id, failed)}
+                          />
+                        </button>
+
+                        <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1">
+                          <span className="px-1.5 py-0.5 rounded bg-black/80 font-mono text-[10px] font-semibold text-white">
+                            {vod.isClip ? 'Clip' : 'Unlinked'}
+                          </span>
+                          {thumbBroken && (
+                            <span className="px-1.5 py-0.5 rounded bg-error/90 font-mono text-[10px] font-semibold text-white">
+                              Needs Convert
+                            </span>
+                          )}
+                        </div>
+
+                        <span className="pointer-events-none absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-white font-mono text-[11px] font-medium tabular-nums">
+                          {formatSeconds(vod.durationSec)}
+                        </span>
+
+                        <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-1">
+                          {vod.nativeFileName && onRepairVod && (thumbBroken || isRepairing) && (
+                            <button
+                              type="button"
+                              disabled={isRepairing}
+                              onClick={() => void onRepairVod(vod)}
+                              title="Repair / Convert to H.264 MP4"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded bg-primary text-on-primary cursor-pointer"
+                            >
+                              {isRepairing ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          )}
+                          {vod.nativeFileName && onRenameVod && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingId(vod.id);
+                                setRenameDraft(vod.title);
+                              }}
+                              title="Rename"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded bg-black/80 text-white hover:bg-primary cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                          {vod.nativeFileName && onOpenFolder && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenFolder(vod.nativeFileName)}
+                              title="Open folder"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded bg-black/80 text-white hover:bg-primary cursor-pointer"
+                            >
+                              <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onDownloadVod(vod)}
+                            title="Export"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded bg-black/80 text-white hover:bg-surface-container-high cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          {onDeleteVod && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteVod(vod.id)}
+                              title="Delete"
+                              className="inline-flex items-center justify-center w-7 h-7 rounded bg-black/80 text-white hover:bg-error cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isRenaming && onRenameVod ? (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!renameDraft.trim()) return;
+                            await onRenameVod(vod, renameDraft.trim());
+                            setRenamingId(null);
+                          }}
+                          className="flex items-center gap-1"
+                        >
+                          <input
+                            type="text"
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            autoFocus
+                            className="flex-1 min-w-0 px-2 py-1 rounded bg-surface-container-low border border-primary text-[12px] text-on-surface focus:outline-none"
+                          />
+                          <button type="submit" className="p-1 rounded bg-primary text-on-primary cursor-pointer">
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRenamingId(null)}
+                            className="p-1 rounded bg-surface-container-low border border-outline-variant text-on-surface-variant cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="flex items-start justify-between gap-2 min-w-0 px-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectVod?.(vod.id);
+                              setTabMode('editor');
+                            }}
+                            className="text-left min-w-0 flex-1 cursor-pointer"
+                          >
+                            <div className="text-[12.5px] font-semibold text-on-surface truncate">
+                              {vod.title}
+                            </div>
+                            <div className="text-[11px] text-on-surface-variant truncate tabular-nums">
+                              {formatClipDate(vod.createdAt)} · {formatBytes(vod.sizeBytes)}
+                              {vod.kda ? ` · ${vod.kda}` : ''}
+                            </div>
+                          </button>
+                          {matches.length > 0 && onAttachVodToMatch && (
+                            <select
+                              aria-label={`Link ${vod.title} to match`}
+                              value={vod.matchId ?? ''}
+                              onChange={(e) => onAttachVodToMatch(vod.id, e.target.value)}
+                              className="shrink-0 max-w-[104px] px-1.5 py-0.5 rounded bg-surface-container-low border border-outline-variant text-[10.5px] text-on-surface-variant focus:border-primary focus:outline-none cursor-pointer"
+                            >
+                              <option value="">Link match…</option>
+                              {matches.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.champion} · {m.result === 'Victory' ? 'W' : 'L'}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left 8 cols */}
           <section className="lg:col-span-8 flex flex-col gap-3">
@@ -410,11 +847,21 @@ export function ClipEditor({
                         const d = e.currentTarget.duration;
                         if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
                       }}
-                      onError={() => {
+                      onError={(e) => {
                         setIsPlaying(false);
-                        setVideoError(
-                          'Could not decode this clip in preview (file may be MKV/HEVC or incomplete). Use Download to inspect.'
-                        );
+                        const err = e.currentTarget.error;
+                        let reason =
+                          'Could not decode this clip in WebView2 (unsupported codec such as HEVC/AV1 or incomplete container).';
+                        if (err?.code === MediaError.MEDIA_ERR_NETWORK) {
+                          reason = 'Local video stream was interrupted (MEDIA_ERR_NETWORK).';
+                        } else if (err?.code === MediaError.MEDIA_ERR_DECODE) {
+                          reason =
+                            'Video decoding failed (MEDIA_ERR_DECODE). Use Repair / Convert below to rebuild an H.264 MP4.';
+                        } else if (err?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+                          reason =
+                            'Unsupported codec or container in WebView2 (MEDIA_ERR_SRC_NOT_SUPPORTED). Use Repair / Convert below.';
+                        }
+                        setVideoError(reason);
                       }}
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
@@ -443,12 +890,43 @@ export function ClipEditor({
                     )}
                   </>
                 ) : videoError ? (
-                  <div className="p-8 flex flex-col items-center justify-center text-center gap-2 max-w-md">
+                  <div className="p-8 flex flex-col items-center justify-center text-center gap-2.5 max-w-md">
                     <Film className="w-8 h-8 text-error" aria-hidden="true" />
                     <p className="text-[13px] font-semibold text-on-surface">
                       Clip preview unavailable
                     </p>
                     <p className="text-[12px] text-on-surface-variant">{videoError}</p>
+                    {activeVod && (
+                      <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                        {activeVod.nativeFileName && onRepairVod && (
+                          <button
+                            type="button"
+                            disabled={repairingVodId === activeVod.id}
+                            onClick={() => void onRepairVod(activeVod)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-60 text-[12px] font-semibold cursor-pointer"
+                          >
+                            {repairingVodId === activeVod.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>
+                              {repairingVodId === activeVod.id
+                                ? 'Converting…'
+                                : 'Repair / Convert for Preview'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onDownloadVod(activeVod)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[12px] font-semibold cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Export File</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="p-8 flex flex-col items-center justify-center text-center gap-3">
@@ -861,6 +1339,7 @@ export function ClipEditor({
             </div>
           </aside>
         </div>
+        )}
       </main>
     </div>
   );

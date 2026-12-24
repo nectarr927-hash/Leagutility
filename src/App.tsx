@@ -26,6 +26,7 @@ import type {
   MatchNote,
   MatchRecord,
   ObsStatusSnapshot,
+  RankSnapshot,
   SavedBuild,
   ViewId,
 } from './types';
@@ -212,6 +213,18 @@ export default function App() {
   const [savingApiKey, setSavingApiKey] = useState(false);
   const [importingObsFile, setImportingObsFile] = useState<string | null>(null);
   const [exportingClip, setExportingClip] = useState(false);
+  const [repairingVodId, setRepairingVodId] = useState<string | null>(null);
+  const [videoReloadNonce, setVideoReloadNonce] = useState(0);
+  const [rankSnapshots, setRankSnapshots] = useState<RankSnapshot[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('leagutility_rank_snapshots_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as RankSnapshot[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [autoClipping, setAutoClipping] = useState(false);
   const [diagnostics, setDiagnostics] = useState<ObsCaptureDiagnostics | null>(null);
   const [testingCapture, setTestingCapture] = useState(false);
@@ -421,6 +434,7 @@ export default function App() {
       const params = new URLSearchParams({ name: activeVod.nativeFileName });
       const dir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
       if (dir.trim()) params.set('dir', dir.trim());
+      if (videoReloadNonce > 0) params.set('v', String(videoReloadNonce));
       setVideoUrl(getStreamUrl(`/api/recorder/obs-file?${params.toString()}`));
       return;
     }
@@ -447,7 +461,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeVodId, activeVod?.nativeFileName, settings.obsOutputDir, desktopConfig?.obsOutputDir]);
+  }, [activeVodId, activeVod?.nativeFileName, settings.obsOutputDir, desktopConfig?.obsOutputDir, videoReloadNonce]);
 
   useEffect(() => {
     return () => {
@@ -516,6 +530,57 @@ export default function App() {
     try {
       if (summonerProfile) {
         window.localStorage.setItem('leagutility_riot_profile', JSON.stringify(summonerProfile));
+        // Append deduplicated LP snapshots whenever ranked standing changes or first sync occurs
+        const candidates: RankSnapshot[] = [];
+        const now = Date.now();
+        if (summonerProfile.rankedSolo) {
+          candidates.push({
+            timestamp: now,
+            queue: 'solo',
+            tier: summonerProfile.rankedSolo.tier,
+            rank: summonerProfile.rankedSolo.rank,
+            lp: summonerProfile.rankedSolo.leaguePoints,
+            wins: summonerProfile.rankedSolo.wins,
+            losses: summonerProfile.rankedSolo.losses,
+          });
+        }
+        if (summonerProfile.rankedFlex) {
+          candidates.push({
+            timestamp: now,
+            queue: 'flex',
+            tier: summonerProfile.rankedFlex.tier,
+            rank: summonerProfile.rankedFlex.rank,
+            lp: summonerProfile.rankedFlex.leaguePoints,
+            wins: summonerProfile.rankedFlex.wins,
+            losses: summonerProfile.rankedFlex.losses,
+          });
+        }
+        if (candidates.length > 0) {
+          setRankSnapshots((prev) => {
+            let next = prev;
+            for (const snap of candidates) {
+              const lastForQueue = [...next].reverse().find((s) => s.queue === snap.queue);
+              const unchanged =
+                lastForQueue &&
+                lastForQueue.tier === snap.tier &&
+                lastForQueue.rank === snap.rank &&
+                lastForQueue.lp === snap.lp &&
+                lastForQueue.wins === snap.wins &&
+                lastForQueue.losses === snap.losses;
+              if (!unchanged) {
+                next = [...next, snap].slice(-80);
+              }
+            }
+            if (next !== prev) {
+              try {
+                window.localStorage.setItem('leagutility_rank_snapshots_v1', JSON.stringify(next));
+              } catch {
+                // Ignore storage quota errors
+              }
+            }
+            return next;
+          });
+        }
       } else {
         window.localStorage.removeItem('leagutility_riot_profile');
       }
@@ -708,19 +773,29 @@ export default function App() {
     if (matchesWithEnd.length === 0) return;
 
     const matchOverrides: Record<string, string> = {};
+    const claimedMatches = new Set<string>();
+    for (const vod of vods) {
+      if (vod.matchId) {
+        claimedMatches.add(vod.matchId);
+      }
+    }
+
     for (const vod of vods) {
       if (vod.matchId || vod.isClip) continue;
       const candidate = matchesWithEnd.find((m) => {
+        if (claimedMatches.has(m.id)) return false;
         const endTs = m.gameEndTimestamp as number;
-        const closeInTime = Math.abs(vod.createdAt - endTs) <= 360_000;
+        const timeDiff = vod.createdAt - endTs;
+        const closeInTime = timeDiff >= -30_000 && timeDiff <= 90_000;
         const closeDuration =
           vod.durationSec > 0 && m.durationSeconds > 0
-            ? Math.abs(vod.durationSec - m.durationSeconds) <= 240
+            ? Math.abs(vod.durationSec - m.durationSeconds) <= 120
             : true;
         return closeInTime && closeDuration;
       });
       if (candidate) {
         matchOverrides[vod.id] = candidate.id;
+        claimedMatches.add(candidate.id);
       }
     }
 
@@ -2173,6 +2248,61 @@ export default function App() {
     [activeVodId, settings.obsOutputDir, desktopConfig?.obsOutputDir, handleScanObsFolder, showToast]
   );
 
+  const handleRepairVod = useCallback(
+    async (vod: LocalVodMeta) => {
+      if (!vod.nativeFileName) {
+        showToast('Only local OBS recordings can be repaired with FFmpeg.');
+        return;
+      }
+      const targetDir = settings.obsOutputDir || desktopConfig?.obsOutputDir || '';
+      setRepairingVodId(vod.id);
+      try {
+        showToast('Checking video codec and converting for in-app preview…');
+        const res = await apiFetch('/api/recorder/remux-for-preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: vod.nativeFileName,
+            dir: targetDir.trim() || undefined,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          name?: string;
+          mode?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.ok || !data.name) {
+          showToast(data.error || 'Could not convert recording for preview.');
+          return;
+        }
+        const nextId = `native:${data.name}`;
+        setNativeVodOverrides((prev) => {
+          const oldOverride = prev[vod.id];
+          if (!oldOverride || nextId === vod.id) return prev;
+          const next = { ...prev, [nextId]: oldOverride };
+          delete next[vod.id];
+          return next;
+        });
+        if (activeVodId === vod.id) {
+          setActiveVodId(nextId);
+        }
+        setVideoReloadNonce((n) => n + 1);
+        await handleScanObsFolder(targetDir);
+        showToast(
+          data.mode === 'transcode'
+            ? 'Converted recording to H.264 MP4 — ready to watch!'
+            : 'Repaired MP4 container — ready to watch!'
+        );
+      } catch {
+        showToast('Could not reach the repair service.');
+      } finally {
+        setRepairingVodId(null);
+      }
+    },
+    [activeVodId, settings.obsOutputDir, desktopConfig?.obsOutputDir, handleScanObsFolder, showToast]
+  );
+
   const handleQuickSendMatch = (match: MatchRecord) => {
     void sendDiscordWebhook({
       title: `${match.champion} · ${match.kills}/${match.deaths}/${match.assists} (${match.result})`,
@@ -2617,6 +2747,7 @@ export default function App() {
           activeView={activeView}
           onNavigate={setActiveView}
           recordedCount={vods.length}
+          clipsBadgeCount={vods.filter((v) => v.isClip || !v.matchId).length}
           storageUsedBytes={storageUsedBytes}
           storageCapGb={settings.storageCapGb}
           liveCaptureBytes={liveCaptureBytes}
@@ -2699,6 +2830,8 @@ export default function App() {
             onSaveBuildFromMatch={handleSaveBuildFromMatch}
             autoClipping={autoClipping}
             onAutoClipMatch={handleAutoClipMatch}
+            repairingVod={repairingVodId === activeVod?.id}
+            onRepairVod={handleRepairVod}
             hotkeyRecord={settings.hotkeyRecord}
             hotkeyBookmark={settings.hotkeyBookmark}
           />
@@ -2722,6 +2855,17 @@ export default function App() {
             onNotify={showToast}
             hotkeyRecord={settings.hotkeyRecord}
             hotkeyBookmark={settings.hotkeyBookmark}
+            vods={vods}
+            matches={fetchedMatches}
+            obsDir={settings.obsOutputDir || desktopConfig?.obsOutputDir || ''}
+            onSelectVod={setActiveVodId}
+            onAttachVodToMatch={handleAttachVodToMatch}
+            onRenameVod={handleRenameVod}
+            onOpenFolder={handleOpenObsFolder}
+            onDeleteVod={handleDeleteVod}
+            onImportVideoFile={handleImportVideoFile}
+            repairingVodId={repairingVodId}
+            onRepairVod={handleRepairVod}
           />
         )}
 
@@ -2729,6 +2873,8 @@ export default function App() {
           <AccountBuilds
             latestPlayerIdentity={latestPlayerIdentity}
             summonerProfile={summonerProfile}
+            matches={fetchedMatches}
+            rankSnapshots={rankSnapshots}
             championStats={championStats}
             savedBuilds={savedBuilds}
             onLogMatch={handleLogMatch}

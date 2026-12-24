@@ -119,6 +119,8 @@ export function adaptParsedRiotMatch(parsed: ParsedRiotMatch): MatchRecord {
     cs: parsed.totalCs,
     csPerMin: parsed.csPerMin,
     gold: formatK(parsed.goldEarned),
+    goldEarned: parsed.goldEarned,
+    damageDealt: parsed.damageDealt,
     kp: `${parsed.killParticipationPct}%`,
     vision: parsed.visionScore,
     buildSummary:

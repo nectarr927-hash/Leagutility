@@ -6,7 +6,7 @@ import {
   User,
 } from 'lucide-react';
 import type { RiotSummonerProfile } from '../shared/riotTypes';
-import type { ChampionStat, SavedBuild } from '../types';
+import type { ChampionStat, MatchRecord, RankSnapshot, SavedBuild } from '../types';
 import { getSummonerIconUrl, useDDragonVersion } from '../utils/championIcons';
 import {
   formatGold,
@@ -14,12 +14,15 @@ import {
   sumItemGold,
   useItemCatalog,
 } from '../utils/itemCatalog';
+import { AccountAnalyticsPanels, extractMatchMetrics } from './AccountAnalyticsPanels';
 import { BuildBuilderModal, BuildViewerModal, getSafeBuildUrl } from './BuildModals';
 import { ChampionIcon, ItemIcon } from './ChampionIcon';
 
 interface AccountBuildsProps {
   latestPlayerIdentity: { gameName: string; tagLine: string } | null;
   summonerProfile: RiotSummonerProfile | null;
+  matches?: MatchRecord[];
+  rankSnapshots?: RankSnapshot[];
   championStats: ChampionStat[];
   savedBuilds: SavedBuild[];
   onLogMatch: (entry: {
@@ -84,6 +87,8 @@ function formatTierName(tier: string): string {
 export function AccountBuilds({
   latestPlayerIdentity,
   summonerProfile,
+  matches = [],
+  rankSnapshots = [],
   championStats,
   savedBuilds,
   onLogMatch,
@@ -134,6 +139,37 @@ export function AccountBuilds({
     const avgK = games ? kills / games : 0;
     return { w, l, games, wr, csm, dpm, avgK };
   }, [filteredStats]);
+
+  const extendedMatchStats = useMemo(() => {
+    const filtered =
+      queueFilter === 'all' ? matches : matches.filter((m) => m.queueKey === queueFilter);
+    const computed = extractMatchMetrics(filtered);
+    if (computed.length === 0) return null;
+    const n = computed.length;
+    return {
+      count: n,
+      avgKda: computed.reduce((s, m) => s + m.kda, 0) / n,
+      avgKills: computed.reduce((s, m) => s + m.kills, 0) / n,
+      avgDeaths: computed.reduce((s, m) => s + m.deaths, 0) / n,
+      avgAssists: computed.reduce((s, m) => s + m.assists, 0) / n,
+      avgGpm: Math.round(computed.reduce((s, m) => s + m.goldPerMin, 0) / n),
+      avgDpm: Math.round(computed.reduce((s, m) => s + m.dmgPerMin, 0) / n),
+      avgCs: computed.reduce((s, m) => s + m.csPerMin, 0) / n,
+      avgVision: computed.reduce((s, m) => s + m.vision, 0) / n,
+    };
+  }, [matches, queueFilter]);
+
+  const activeTierKey = (
+    queueFilter === 'flex'
+      ? summonerProfile?.rankedFlex?.tier ?? summonerProfile?.rankedSolo?.tier
+      : summonerProfile?.rankedSolo?.tier ?? summonerProfile?.rankedFlex?.tier
+  )?.toUpperCase();
+  const rankPalette =
+    (activeTierKey && TIER_COLORS[activeTierKey]) || {
+      primary: '#6366f1',
+      secondary: '#4338ca',
+      accent: '#a5b4fc',
+    };
 
   const buildFilterOptions = useMemo(() => {
     const champs = Array.from(new Set(savedBuilds.map((b) => b.champ)));
@@ -204,55 +240,80 @@ export function AccountBuilds({
       </header>
 
       <main className="flex-1 px-6 py-6 pb-20 flex flex-col gap-6 max-w-[1440px] w-full">
-        {/* Identity + KPI Summary */}
+        {/* Rank-Colored Hero Banner + Vibrant KPI Summary */}
         <section
           aria-label="Account identity and stats"
-          className="p-4 rounded-md bg-surface-container-lowest border border-outline-variant flex flex-col gap-4"
+          className="relative overflow-hidden p-6 rounded-xl bg-surface-container-lowest border border-outline-variant flex flex-col gap-5"
+          style={{
+            backgroundImage: `radial-gradient(640px circle at 12% 18%, ${rankPalette.primary}30, transparent 62%), radial-gradient(520px circle at 88% 12%, ${rankPalette.accent}20, transparent 58%)`,
+          }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="relative w-16 h-16 shrink-0">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-6">
+            <div className="flex items-center gap-5 min-w-0">
+              <div className="relative w-24 h-24 shrink-0">
                 {summonerProfile && !iconFailed ? (
                   <>
+                    <div
+                      className="absolute -inset-1.5 rounded-2xl opacity-55 blur-md pointer-events-none"
+                      style={{ backgroundColor: rankPalette.primary }}
+                      aria-hidden="true"
+                    />
                     <img
                       src={getSummonerIconUrl(summonerProfile.profileIconId, ddVersion)}
                       alt={`${summonerProfile.gameName}#${summonerProfile.tagLine} Summoner Icon`}
                       referrerPolicy="no-referrer"
                       onError={() => setIconFailed(true)}
-                      className="w-16 h-16 rounded-md object-cover border border-outline-variant"
+                      className="relative w-24 h-24 rounded-xl object-cover shadow-xl"
+                      style={{ border: `2px solid ${rankPalette.accent}` }}
                     />
-                    <span className="absolute -top-1.5 -left-1.5 px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface border border-outline-variant font-mono text-[10px] font-semibold">
+                    <span className="absolute -top-2 -left-2 px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface border border-outline font-mono text-[10px] font-bold">
                       {summonerProfile.platform}
                     </span>
-                    <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant font-mono text-[10px] font-medium text-on-surface tabular-nums">
-                      {summonerProfile.summonerLevel}
+                    <span
+                      className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-surface-container-high font-mono text-[11px] font-bold text-on-surface tabular-nums shadow"
+                      style={{ border: `1px solid ${rankPalette.primary}90` }}
+                    >
+                      Lv {summonerProfile.summonerLevel}
                     </span>
                   </>
                 ) : (
-                  <div className="w-16 h-16 rounded-md bg-surface-container-low border border-outline-variant flex items-center justify-center">
-                    <User className="w-6 h-6 text-on-surface-variant" aria-hidden="true" />
+                  <div
+                    className="w-24 h-24 rounded-xl bg-surface-container-low flex items-center justify-center"
+                    style={{ border: `2px solid ${rankPalette.primary}70` }}
+                  >
+                    <User className="w-10 h-10 text-on-surface-variant" aria-hidden="true" />
                   </div>
                 )}
               </div>
 
-              <div className="flex flex-col">
-                <span className="font-headline text-[22px] leading-[26px] tracking-tight font-bold text-on-surface">
-                  {summonerProfile?.gameName ?? latestPlayerIdentity?.gameName ?? 'No Riot ID linked'}
-                </span>
-                <span className="font-mono text-[12px] text-on-surface-variant">
+              <div className="flex flex-col gap-1 min-w-0">
+                <div className="flex flex-wrap items-baseline gap-2.5 min-w-0">
+                  <span className="font-headline text-3xl sm:text-4xl leading-none tracking-tight font-bold text-on-surface truncate">
+                    {summonerProfile?.gameName ?? latestPlayerIdentity?.gameName ?? 'No Riot ID linked'}
+                  </span>
+                  {(summonerProfile?.tagLine || latestPlayerIdentity?.tagLine) && (
+                    <span
+                      className="font-mono text-[16px] font-semibold"
+                      style={{ color: rankPalette.accent }}
+                    >
+                      #{summonerProfile?.tagLine ?? latestPlayerIdentity?.tagLine}
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono text-[12px] text-on-surface-variant tabular-nums">
                   {summonerProfile
-                    ? `#${summonerProfile.tagLine} · Level ${summonerProfile.summonerLevel}`
+                    ? `Level ${summonerProfile.summonerLevel} · ${totals.w}W – ${totals.l}L synced (${totals.wr.toFixed(1)}% WR)`
                     : latestPlayerIdentity
-                      ? `#${latestPlayerIdentity.tagLine} · Fetch again to load summoner icon`
-                      : 'Fetch matches in Game Library to load your summoner icon & stats'}
+                      ? 'Sync again on the Games tab to load your summoner icon & rank'
+                      : 'Link your Riot ID in Settings to load your summoner icon, rank & graphs'}
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-col sm:items-end gap-2 min-w-[240px]">
+            <div className="flex flex-col sm:items-end gap-2 min-w-[260px]">
               {summonerProfile?.rankedSolo ? (
                 <div className="flex items-center gap-3">
-                  <RankedCrest tier={summonerProfile.rankedSolo.tier} className="w-10 h-10" />
+                  <RankedCrest tier={summonerProfile.rankedSolo.tier} className="w-12 h-12" />
                   <div className="flex flex-col gap-1 min-w-[180px]">
                     <div className="flex items-baseline justify-between gap-2 font-mono text-[12px] text-on-surface tabular-nums">
                       <span className="font-semibold text-on-surface">
@@ -318,48 +379,74 @@ export function AccountBuilds({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-0.5">
-              <span className="text-[12px] text-on-surface-variant">Winrate</span>
-              <span className="font-mono text-[22px] leading-[26px] font-bold text-on-surface tabular-nums">
+          <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {/* Vibrant Card 1: Winrate */}
+            <div className="p-4 rounded-lg bg-emerald-500/[0.08] border border-emerald-500/30 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-emerald-300">Win Rate</span>
+              <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
                 {totals.games > 0 ? `${totals.wr.toFixed(1)}%` : '—'}
               </span>
               <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
-                {totals.games} {totals.games === 1 ? 'game' : 'games'}
+                {totals.w}W · {totals.l}L ({totals.games} games)
               </span>
             </div>
 
-            <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-0.5">
-              <span className="text-[12px] text-on-surface-variant">Avg CS/min</span>
-              <span className="font-mono text-[22px] leading-[26px] font-bold text-on-surface tabular-nums">
-                {totals.games > 0 ? totals.csm.toFixed(1) : '—'}
+            {/* Vibrant Card 2: KDA & Kills */}
+            <div className="p-4 rounded-lg bg-sky-500/[0.08] border border-sky-500/30 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-sky-300">Avg KDA</span>
+              <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
+                {extendedMatchStats
+                  ? extendedMatchStats.avgKda.toFixed(2)
+                  : totals.games > 0
+                    ? totals.avgK.toFixed(1)
+                    : '—'}
               </span>
-              <span className="font-mono text-[11px] text-on-surface-variant">
-                Across logged games
-              </span>
-            </div>
-
-            <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-0.5">
-              <span className="text-[12px] text-on-surface-variant">DMG/min</span>
-              <span className="font-mono text-[22px] leading-[26px] font-bold text-on-surface tabular-nums">
-                {totals.games > 0 && totals.dpm > 0 ? totals.dpm : '—'}
-              </span>
-              <span className="font-mono text-[11px] text-on-surface-variant">
-                Average output
+              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                {extendedMatchStats
+                  ? `${extendedMatchStats.avgKills.toFixed(1)} / ${extendedMatchStats.avgDeaths.toFixed(1)} / ${extendedMatchStats.avgAssists.toFixed(1)}`
+                  : 'Avg kills per game'}
               </span>
             </div>
 
-            <div className="p-3 rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-0.5">
-              <span className="text-[12px] text-on-surface-variant">Avg Kills</span>
-              <span className="font-mono text-[22px] leading-[26px] font-bold text-on-surface tabular-nums">
-                {totals.games > 0 ? totals.avgK.toFixed(1) : '—'}
+            {/* Vibrant Card 3: CS/min & Gold/min */}
+            <div className="p-4 rounded-lg bg-amber-500/[0.08] border border-amber-500/30 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-amber-300">CS/m &amp; Gold/m</span>
+              <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
+                {extendedMatchStats
+                  ? extendedMatchStats.avgCs.toFixed(1)
+                  : totals.games > 0
+                    ? totals.csm.toFixed(1)
+                    : '—'}
               </span>
-              <span className="font-mono text-[11px] text-on-surface-variant">
-                Per match
+              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                {extendedMatchStats ? `${extendedMatchStats.avgGpm} Gold/min avg` : 'Farm efficiency'}
+              </span>
+            </div>
+
+            {/* Vibrant Card 4: DMG/min & Vision */}
+            <div className="p-4 rounded-lg bg-violet-500/[0.08] border border-violet-500/30 flex flex-col gap-1">
+              <span className="text-[12px] font-semibold text-violet-300">DMG/m &amp; Vision</span>
+              <span className="font-mono text-[26px] leading-[30px] font-bold text-on-surface tabular-nums">
+                {extendedMatchStats
+                  ? extendedMatchStats.avgDpm
+                  : totals.games > 0 && totals.dpm > 0
+                    ? totals.dpm
+                    : '—'}
+              </span>
+              <span className="font-mono text-[11px] text-on-surface-variant tabular-nums">
+                {extendedMatchStats ? `${extendedMatchStats.avgVision.toFixed(1)} Vision avg` : 'Average damage'}
               </span>
             </div>
           </div>
         </section>
+
+        {/* Interactive Stats Graph + Stacked Last 20 Games Improvement Panel */}
+        <AccountAnalyticsPanels
+          matches={matches}
+          rankSnapshots={rankSnapshots}
+          queueFilter={queueFilter}
+          rankAccentColor={rankPalette.primary}
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left 7 cols */}

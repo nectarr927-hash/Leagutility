@@ -17,6 +17,7 @@ import {
   Sparkles,
   Trash2,
   Video,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -53,6 +54,8 @@ interface MatchReplayProps {
   onSaveBuildFromMatch?: (match: MatchRecord) => void;
   autoClipping?: boolean;
   onAutoClipMatch?: (match: MatchRecord, vod: LocalVodMeta) => Promise<void>;
+  repairingVod?: boolean;
+  onRepairVod?: (vod: LocalVodMeta) => Promise<void>;
   hotkeyRecord?: string;
   hotkeyBookmark?: string;
 }
@@ -109,6 +112,8 @@ export function MatchReplay({
   onSaveBuildFromMatch,
   autoClipping,
   onAutoClipMatch,
+  repairingVod,
+  onRepairVod,
   hotkeyRecord = 'F8',
   hotkeyBookmark = 'F9',
 }: MatchReplayProps) {
@@ -546,13 +551,27 @@ export function MatchReplay({
                         const d = e.currentTarget.duration;
                         if (Number.isFinite(d) && d > 0) setVideoDurationSec(d);
                       }}
-                      onError={() => {
+                      onError={(e) => {
                         setIsPlaying(false);
-                        setVideoError(
-                          activeVod?.nativeFileName?.toLowerCase().endsWith('.mkv')
-                            ? 'MKV files cannot play directly inside WebView2. Switch OBS format to MP4 (H.264) or Export to view externally.'
-                            : 'This video could not be decoded in-app (file may be incomplete or use an unsupported codec like HEVC).'
-                        );
+                        const err = e.currentTarget.error;
+                        const fileExt =
+                          activeVod?.nativeFileName?.split('.').pop()?.toUpperCase() ?? '';
+                        let reason =
+                          'Could not decode this video inside WebView2 (unsupported codec such as HEVC/AV1 or incomplete MP4 header).';
+                        if (fileExt === 'MKV') {
+                          reason =
+                            'MKV containers cannot play directly in WebView2. Click Repair / Convert below to remux it to playable H.264 MP4.';
+                        } else if (err?.code === MediaError.MEDIA_ERR_NETWORK) {
+                          reason =
+                            'Local video stream was interrupted (MEDIA_ERR_NETWORK). Check that the file is not moved or locked.';
+                        } else if (err?.code === MediaError.MEDIA_ERR_DECODE) {
+                          reason =
+                            'Video decoding failed (MEDIA_ERR_DECODE). Click Repair / Convert below to rebuild a WebView2-compatible H.264 MP4.';
+                        } else if (err?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
+                          reason =
+                            'Codec or container is not supported in WebView2 (MEDIA_ERR_SRC_NOT_SUPPORTED — often fragmented MP4 or HEVC). Click Repair / Convert below.';
+                        }
+                        setVideoError(reason);
                       }}
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
@@ -578,21 +597,44 @@ export function MatchReplay({
                     )}
                   </>
                 ) : videoError ? (
-                  <div className="p-8 flex flex-col items-center justify-center text-center gap-2 max-w-md">
+                  <div className="p-8 flex flex-col items-center justify-center text-center gap-2.5 max-w-md">
                     <Film className="w-8 h-8 text-error" aria-hidden="true" />
                     <p className="font-headline text-[14px] font-semibold text-on-surface">
                       Playback unavailable in preview
                     </p>
-                    <p className="text-[12px] text-on-surface-variant">{videoError}</p>
+                    <p className="text-[12px] text-on-surface-variant leading-relaxed">
+                      {videoError}
+                    </p>
                     {activeVod && (
-                      <button
-                        type="button"
-                        onClick={() => onDownloadVod(activeVod)}
-                        className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[12px] font-semibold cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Open / Export File</span>
-                      </button>
+                      <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                        {activeVod.nativeFileName && onRepairVod && (
+                          <button
+                            type="button"
+                            disabled={Boolean(repairingVod)}
+                            onClick={() => void onRepairVod(activeVod)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container disabled:opacity-60 text-[12px] font-semibold cursor-pointer"
+                          >
+                            {repairingVod ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                            <span>
+                              {repairingVod
+                                ? 'Converting to H.264 MP4…'
+                                : 'Repair / Convert for Preview'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onDownloadVod(activeVod)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary text-[12px] font-semibold cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Open / Export File</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 ) : (

@@ -71,6 +71,8 @@ export interface MatchRecord {
   cs: number;
   csPerMin: number;
   gold: string;
+  goldEarned?: number;
+  damageDealt?: number;
   kp: string;
   vision: number;
   buildSummary: string;
@@ -157,6 +159,16 @@ export interface ChampionStat {
   kills: number;
   mins: number;
   queue: 'solo' | 'flex';
+}
+
+export interface RankSnapshot {
+  timestamp: number;
+  queue: 'solo' | 'flex';
+  tier: string;
+  rank: string;
+  lp: number;
+  wins: number;
+  losses: number;
 }
 
 export interface SavedBuild {

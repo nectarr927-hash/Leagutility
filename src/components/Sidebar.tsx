@@ -17,6 +17,7 @@ interface SidebarProps {
   activeView: ViewId;
   onNavigate: (view: ViewId) => void;
   recordedCount: number;
+  clipsBadgeCount?: number;
   storageUsedBytes: number;
   storageCapGb: number;
   liveCaptureBytes: number;
@@ -51,6 +52,7 @@ export function Sidebar({
   activeView,
   onNavigate,
   recordedCount,
+  clipsBadgeCount = 0,
   storageUsedBytes,
   storageCapGb,
   liveCaptureBytes,
@@ -179,17 +181,27 @@ export function Sidebar({
                   onCloseMobile();
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                className={`flex items-center gap-2.5 px-2.5 py-2 rounded-md text-left transition-colors duration-100 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-left transition-colors duration-100 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                   isActive
                     ? 'bg-surface-container-high text-on-surface font-medium'
                     : 'text-on-surface-variant hover:bg-surface-container-low/80 hover:text-on-surface font-medium'
                 }`}
               >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-primary-container' : ''}`}
-                  aria-hidden="true"
-                />
-                <span className="text-[13px] leading-[18px]">{item.label}</span>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-primary-container' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[13px] leading-[18px]">{item.label}</span>
+                </span>
+                {item.id === 'clips' && clipsBadgeCount > 0 && (
+                  <span
+                    className="px-1.5 py-0.5 rounded bg-primary-tint border border-primary/40 font-mono text-[10px] font-semibold leading-none text-on-primary-tint tabular-nums"
+                    aria-label={`${clipsBadgeCount} clips and unlinked recordings`}
+                  >
+                    {clipsBadgeCount}
+                  </span>
+                )}
               </button>
             );
           })}
